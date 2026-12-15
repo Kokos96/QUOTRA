@@ -1,64 +1,76 @@
 <div align="center">
   <img src="logo/white/QUOTRA_White.png" alt="QUOTRA Logo" width="84" />
   <h1>QUOTRA</h1>
-  <p><strong>Minimalist Windows system tray widget for tracking AI usage limits</strong></p>
+  <p><strong>Minimalist Windows taskbar widget for tracking AI usage limits</strong></p>
 
   <p>
     <img src="https://img.shields.io/badge/Rust-1.100%2B-orange?style=flat-square&logo=rust" alt="Rust" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%2F10-0078D6?style=flat-square&logo=windows" alt="Windows" />
-    <img src="https://img.shields.io/badge/Binary-~2.5%20MB-success?style=flat-square" alt="Binary Size" />
+    <img src="https://img.shields.io/badge/Binary-~2.5%20MB-success?style=flat-square&logo=windows" alt="Binary Size" />
     <img src="https://img.shields.io/badge/RAM-~4--8%20MB-blueviolet?style=flat-square" alt="RAM Usage" />
   </p>
 </div>
 
 ---
 
-## Про проєкт
+## Overview
 
-**QUOTRA** — це ультралегкий нативний Windows-віджет (`.exe`) на **Rust**, який живе в системному треї поруч із годинником і показує залишок квот (`%`) та точний час до скидання для **Codex**, **Antigravity** та інших AI-інструментів — **навіть коли самі IDE та агентні середовища повністю закриті**.
+**QUOTRA** is a native Windows desktop utility written in **Rust** that monitors remaining usage quotas and reset timers across AI coding environments directly from the Windows taskbar, even when those environments are closed.
 
-### Чому QUOTRA?
-- **Нативний віджет прямо в панелі завдань Windows 11** (зліва від `^`), який автоматично ховається під час повноекранних ігор та відео.
-- **Майже нульове навантаження**: чистий Win32 + `tiny-skia` + `Segoe UI` (без Electron та без OpenGL), ~4–8 MB RAM, ~0% CPU у простої.
-- **Один автономний `.exe` (~2.5 MB)**: із вшитим логотипом QUOTRA та Per-Monitor DPI v2 — не потребує встановленого Rust, Node.js чи .NET.
-- **Windows 11 Flyout + Налаштування**: 5-годинний і тижневий ліміти Codex, таймери скидання, автозапуск з Windows, перемикач вигляду (`Компактний` / `Детальний`), кешування та підгонка позиції в барі.
-
----
-
-## Підтримувані провайдери
-
-| Провайдер | Статус | Джерело даних |
-| :--- | :---: | :--- |
-| **Codex (OpenAI)** | ✅ Працює | Локальний `%USERPROFILE%\.codex\auth.json` + usage API |
-| **Antigravity** | 🚧 В процесі | Локальна сесія `%USERPROFILE%\.gemini\antigravity` |
+### Key Capabilities
+- **Native Taskbar Integration**: Anchors cleanly next to the Windows system tray (`^`), supports `Minimal`, `Compact`, and `Detailed` modes, adapts to light/dark taskbar themes, and auto-hides during fullscreen applications.
+- **Zero-Bloat Architecture**: Built on pure Win32 (`UpdateLayeredWindow`) + `tiny-skia` + native `Segoe UI` typography. No Electron, no WebView2, no OpenGL runtime.
+- **Fluent Flyout & Provider Details**: Overview with critical quota alerts (`<= 10%`), window pinning, per-provider detail view with 24-hour usage history, and `System / Dark / Light` themes.
+- **Resilient Local Data**: Preserves last valid quotas as `Stale` during transient network errors, caches state locally in `%LOCALAPPDATA%\QUOTRA`, and supports Windows Registry autostart.
+- **Single Portable Executable**: Ships as one self-contained ~2.5 MB `.exe` with embedded icon and Per-Monitor DPI v2 support.
 
 ---
 
-## Структура проєкту
+## Providers
+
+| Provider | Status | Capabilities | Data Source |
+| :--- | :--- | :--- | :--- |
+| **OpenAI Codex** | Supported | 5-hour & Weekly windows, plan badge, reset timers | `%USERPROFILE%\.codex\auth.json` + usage API |
+| **Google Antigravity** | Partial | Local session presence detection | `%USERPROFILE%\.gemini\antigravity` |
+| **Claude Code / Cursor / Copilot** | Planned | Modular `QuotaProvider` adapter interface | — |
+
+See [docs/PROVIDER_CAPABILITIES.md](docs/PROVIDER_CAPABILITIES.md) and [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for technical specifications.
+
+---
+
+## Project Structure
 
 ```text
 quotra/
-├── logo/                  # Логотипи (white / black у SVG, PNG, ICO)
+├── assets/                # Windows DPI manifest and .rc icon resources
+├── docs/                  # Design system and provider capability matrix
+├── logo/                  # QUOTRA brand assets (dark & light SVG/PNG/ICO)
 ├── src/
-│   ├── main.rs            # Точка входу, фоновий поллер (tokio) та цикл вікна
-│   ├── providers/         # Модулі отримання квот (Codex, Antigravity)
-│   └── ui/                # Системний трей (tray-icon) та поповер (egui)
-└── Cargo.toml             # Залежності та release-профіль (LTO + strip)
+│   ├── main.rs            # Win32 message loop, single-instance guard, tokio poller
+│   ├── config.rs          # Config/cache persistence and Windows autostart
+│   ├── history.rs         # Local 24h/30d quota history storage
+│   ├── providers/         # Modular QuotaProvider adapters (Codex, Antigravity)
+│   └── ui/                # Theme tokens, vector renderer, taskbar pill, flyout
+├── build.rs               # Embeds icon and PerMonitorV2 manifest via windres
+└── Cargo.toml             # Dependencies and size-optimized LTO release profile
 ```
 
 ---
 
-## Збірка з вихідного коду (WSL -> Windows `.exe`)
+## Building from Source
 
-Передумови в WSL (Ubuntu):
-- Rust (`rustup`) з target `x86_64-pc-windows-gnu`
+### Cross-compiling from WSL (Ubuntu) to Windows `.exe`
+
+Prerequisites:
+- Rust (`rustup`) with `x86_64-pc-windows-gnu` target
 - `mingw-w64` (`sudo apt install -y mingw-w64`)
 
 ```bash
+cargo test
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-Готовий файл з'явиться за шляхом:
+Output binary:
 ```text
 target/x86_64-pc-windows-gnu/release/quotra.exe
 ```
