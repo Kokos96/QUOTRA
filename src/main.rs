@@ -8,6 +8,6 @@ use anyhow::Result;
 #[tokio::main]
 async fn main() -> Result<()> {
     // TODO: Initialize tray icon, background quota polling, and egui popover window
-    println!("QuotaPulse starting...");
+    println!("QUOTRA starting...");
     Ok(())
 }

@@ -1,5 +1,5 @@
 [package]
-name = "quota-pulse"
+name = "quotra"
 version = "0.1.0"
 edition = "2021"
 description = "Minimalist Windows system tray widget for tracking AI usage limits (Antigravity, Codex, etc.)"
