@@ -1,8 +1,12 @@
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use chrono::{DateTime, Local, Utc};
-use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+use std::f32::consts::PI;
+use tiny_skia::{
+    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
+};
 
-const LOGO_PNG: &[u8] = include_bytes!("../../logo/white/QUOTRA_White.png");
+const LOGO_WHITE_PNG: &[u8] = include_bytes!("../../logo/white/QUOTRA_White.png");
+const LOGO_DARK_PNG: &[u8] = include_bytes!("../../logo/black/QUOTRA.png");
 
 #[derive(Debug, Clone, Copy)]
 pub struct RectF {
@@ -18,42 +22,75 @@ impl RectF {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorIcon {
+    Refresh,
+    Settings,
+    Pin,
+    Back,
+    ChevronRight,
+    Minus,
+    Plus,
+    Warning,
+}
+
+struct DecodedImage {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+impl DecodedImage {
+    fn from_png(bytes: &[u8]) -> Self {
+        match image::load_from_memory(bytes) {
+            Ok(img) => {
+                let rgba = img.into_rgba8();
+                let (w, h) = rgba.dimensions();
+                Self {
+                    w,
+                    h,
+                    rgba: rgba.into_raw(),
+                }
+            }
+            Err(_) => Self {
+                w: 0,
+                h: 0,
+                rgba: Vec::new(),
+            },
+        }
+    }
+}
+
 pub struct Renderer {
     pub font_regular: Option<FontArc>,
     pub font_semibold: Option<FontArc>,
-    pub logo_w: u32,
-    pub logo_h: u32,
-    pub logo_rgba: Vec<u8>,
+    logo_white: DecodedImage,
+    logo_dark: DecodedImage,
 }
 
 impl Renderer {
     pub fn new() -> Self {
-        let regular = load_windows_font(&[
+        let regular = load_system_font(&[
+            "C:\\Windows\\Fonts\\SegUIVar.ttf",
             "C:\\Windows\\Fonts\\segoeui.ttf",
             "C:\\Windows\\Fonts\\arial.ttf",
+            "/mnt/c/Windows/Fonts/segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]);
-        let semibold = load_windows_font(&[
+        let semibold = load_system_font(&[
             "C:\\Windows\\Fonts\\seguisb.ttf",
             "C:\\Windows\\Fonts\\segoeuib.ttf",
             "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/mnt/c/Windows/Fonts/seguisb.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         ])
         .or_else(|| regular.clone());
-
-        let (logo_w, logo_h, logo_rgba) = match image::load_from_memory(LOGO_PNG) {
-            Ok(img) => {
-                let rgba = img.into_rgba8();
-                let (w, h) = rgba.dimensions();
-                (w, h, rgba.into_raw())
-            }
-            Err(_) => (0, 0, Vec::new()),
-        };
 
         Self {
             font_regular: regular,
             font_semibold: semibold,
-            logo_w,
-            logo_h,
-            logo_rgba,
+            logo_white: DecodedImage::from_png(LOGO_WHITE_PNG),
+            logo_dark: DecodedImage::from_png(LOGO_DARK_PNG),
         }
     }
 
@@ -109,9 +146,9 @@ impl Renderer {
         let ph = pixmap.height() as i32;
         let data = pixmap.data_mut();
 
-        let cr = (color.red() * 255.0) as f32;
-        let cg = (color.green() * 255.0) as f32;
-        let cb = (color.blue() * 255.0) as f32;
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
         let ca = color.alpha();
 
         for ch in text.chars() {
@@ -153,8 +190,43 @@ impl Renderer {
         }
     }
 
-    pub fn draw_logo(&self, pixmap: &mut Pixmap, dx: i32, dy: i32, size: u32) {
-        if self.logo_w == 0 || self.logo_h == 0 || size == 0 {
+    pub fn draw_text_ellipsis(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        max_w: f32,
+        size: f32,
+        color: Color,
+        semibold: bool,
+    ) {
+        if self.measure_text(text, size, semibold) <= max_w {
+            self.draw_text(pixmap, text, x, y, size, color, semibold);
+            return;
+        }
+        let ell = "...";
+        let ell_w = self.measure_text(ell, size, semibold);
+        let mut out = String::new();
+        for ch in text.chars() {
+            let mut candidate = out.clone();
+            candidate.push(ch);
+            if self.measure_text(&candidate, size, semibold) + ell_w > max_w {
+                break;
+            }
+            out.push(ch);
+        }
+        out.push_str(ell);
+        self.draw_text(pixmap, &out, x, y, size, color, semibold);
+    }
+
+    pub fn draw_logo(&self, pixmap: &mut Pixmap, dx: i32, dy: i32, size: u32, use_white: bool) {
+        let img = if use_white {
+            &self.logo_white
+        } else {
+            &self.logo_dark
+        };
+        if img.w == 0 || img.h == 0 || size == 0 {
             return;
         }
         let pw = pixmap.width() as i32;
@@ -166,10 +238,10 @@ impl Renderer {
             if py < 0 || py >= ph {
                 continue;
             }
-            let sy = ((y as f32 + 0.5) * self.logo_h as f32 / size as f32)
-                .clamp(0.0, (self.logo_h - 1) as f32);
+            let sy = ((y as f32 + 0.5) * img.h as f32 / size as f32)
+                .clamp(0.0, (img.h - 1) as f32);
             let sy0 = sy.floor() as u32;
-            let sy1 = (sy0 + 1).min(self.logo_h - 1);
+            let sy1 = (sy0 + 1).min(img.h - 1);
             let fy = sy - sy0 as f32;
 
             for x in 0..size {
@@ -177,19 +249,19 @@ impl Renderer {
                 if px < 0 || px >= pw {
                     continue;
                 }
-                let sx = ((x as f32 + 0.5) * self.logo_w as f32 / size as f32)
-                    .clamp(0.0, (self.logo_w - 1) as f32);
+                let sx = ((x as f32 + 0.5) * img.w as f32 / size as f32)
+                    .clamp(0.0, (img.w - 1) as f32);
                 let sx0 = sx.floor() as u32;
-                let sx1 = (sx0 + 1).min(self.logo_w - 1);
+                let sx1 = (sx0 + 1).min(img.w - 1);
                 let fx = sx - sx0 as f32;
 
                 let sample = |ux: u32, uy: u32| -> [f32; 4] {
-                    let i = ((uy * self.logo_w + ux) * 4) as usize;
+                    let i = ((uy * img.w + ux) * 4) as usize;
                     [
-                        self.logo_rgba[i] as f32,
-                        self.logo_rgba[i + 1] as f32,
-                        self.logo_rgba[i + 2] as f32,
-                        self.logo_rgba[i + 3] as f32,
+                        img.rgba[i] as f32,
+                        img.rgba[i + 1] as f32,
+                        img.rgba[i + 2] as f32,
+                        img.rgba[i + 3] as f32,
                     ]
                 };
 
@@ -220,7 +292,7 @@ impl Renderer {
     }
 }
 
-fn load_windows_font(paths: &[&str]) -> Option<FontArc> {
+fn load_system_font(paths: &[&str]) -> Option<FontArc> {
     for p in paths {
         if let Ok(bytes) = std::fs::read(p) {
             if let Ok(font) = FontArc::try_from_vec(bytes) {
@@ -248,7 +320,15 @@ pub fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path>
     pb.finish()
 }
 
-pub fn fill_rounded_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
+pub fn fill_rounded_rect(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    color: Color,
+) {
     if let Some(path) = rounded_rect_path(x, y, w, h, r) {
         let mut paint = Paint::default();
         paint.set_color(color);
@@ -288,13 +368,195 @@ pub fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color) 
     }
 }
 
-pub fn percent_color(pct: f32) -> Color {
-    if pct > 50.0 {
-        Color::from_rgba8(61, 214, 140, 255)
-    } else if pct > 20.0 {
-        Color::from_rgba8(245, 180, 65, 255)
-    } else {
-        Color::from_rgba8(239, 83, 80, 255)
+pub fn stroke_line(
+    pixmap: &mut Pixmap,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    width: f32,
+    color: Color,
+) {
+    let mut pb = PathBuilder::new();
+    pb.move_to(x1, y1);
+    pb.line_to(x2, y2);
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
+/// Draws crisp vector UI icons using tiny-skia paths (never produces missing-glyph squares).
+pub fn draw_vector_icon(
+    pixmap: &mut Pixmap,
+    icon: VectorIcon,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    color: Color,
+) {
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    paint.anti_alias = true;
+    let sw = (size * 0.115).max(1.25);
+    let stroke = Stroke {
+        width: sw,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+
+    match icon {
+        VectorIcon::Refresh => {
+            let r = size * 0.36;
+            let mut pb = PathBuilder::new();
+            let steps = 20;
+            let start = -0.35 * PI;
+            let end = 1.35 * PI;
+            for i in 0..=steps {
+                let t = start + (end - start) * (i as f32 / steps as f32);
+                let px = cx + r * t.cos();
+                let py = cy + r * t.sin();
+                if i == 0 {
+                    pb.move_to(px, py);
+                } else {
+                    pb.line_to(px, py);
+                }
+            }
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+            // Arrowhead at start angle
+            let ax = cx + r * start.cos();
+            let ay = cy + r * start.sin();
+            let mut apb = PathBuilder::new();
+            apb.move_to(ax - size * 0.19, ay - size * 0.02);
+            apb.line_to(ax + size * 0.02, ay + size * 0.04);
+            apb.line_to(ax + size * 0.01, ay - size * 0.18);
+            if let Some(p) = apb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        VectorIcon::Settings => {
+            // Center ring
+            if let Some(inner) = PathBuilder::from_circle(cx, cy, size * 0.17) {
+                pixmap.stroke_path(&inner, &paint, &stroke, Transform::identity(), None);
+            }
+            // Outer gear ring + 8 subtle teeth
+            if let Some(outer) = PathBuilder::from_circle(cx, cy, size * 0.34) {
+                pixmap.stroke_path(&outer, &paint, &stroke, Transform::identity(), None);
+            }
+            let r0 = size * 0.34;
+            let r1 = size * 0.44;
+            for i in 0..8 {
+                let ang = (i as f32) * (PI / 4.0);
+                stroke_line(
+                    pixmap,
+                    cx + r0 * ang.cos(),
+                    cy + r0 * ang.sin(),
+                    cx + r1 * ang.cos(),
+                    cy + r1 * ang.sin(),
+                    sw * 1.1,
+                    color,
+                );
+            }
+        }
+        VectorIcon::Pin => {
+            // Minimalist upright pushpin
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - size * 0.22, cy - size * 0.32);
+            pb.line_to(cx + size * 0.22, cy - size * 0.32);
+            pb.move_to(cx - size * 0.15, cy - size * 0.32);
+            pb.line_to(cx - size * 0.15, cy - size * 0.02);
+            pb.line_to(cx - size * 0.28, cy + size * 0.10);
+            pb.line_to(cx + size * 0.28, cy + size * 0.10);
+            pb.line_to(cx + size * 0.15, cy - size * 0.02);
+            pb.line_to(cx + size * 0.15, cy - size * 0.32);
+            pb.move_to(cx, cy + size * 0.10);
+            pb.line_to(cx, cy + size * 0.38);
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        VectorIcon::Back => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx + size * 0.28, cy);
+            pb.line_to(cx - size * 0.26, cy);
+            pb.move_to(cx - size * 0.02, cy - size * 0.24);
+            pb.line_to(cx - size * 0.26, cy);
+            pb.line_to(cx - size * 0.02, cy + size * 0.24);
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        VectorIcon::ChevronRight => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - size * 0.14, cy - size * 0.26);
+            pb.line_to(cx + size * 0.16, cy);
+            pb.line_to(cx - size * 0.14, cy + size * 0.26);
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        VectorIcon::Minus => {
+            stroke_line(
+                pixmap,
+                cx - size * 0.26,
+                cy,
+                cx + size * 0.26,
+                cy,
+                sw,
+                color,
+            );
+        }
+        VectorIcon::Plus => {
+            stroke_line(
+                pixmap,
+                cx - size * 0.26,
+                cy,
+                cx + size * 0.26,
+                cy,
+                sw,
+                color,
+            );
+            stroke_line(
+                pixmap,
+                cx,
+                cy - size * 0.26,
+                cx,
+                cy + size * 0.26,
+                sw,
+                color,
+            );
+        }
+        VectorIcon::Warning => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx, cy - size * 0.36);
+            pb.line_to(cx + size * 0.36, cy + size * 0.30);
+            pb.line_to(cx - size * 0.36, cy + size * 0.30);
+            pb.close();
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+            stroke_line(
+                pixmap,
+                cx,
+                cy - size * 0.12,
+                cx,
+                cy + size * 0.08,
+                sw,
+                color,
+            );
+            fill_circle(pixmap, cx, cy + size * 0.20, sw * 0.65, color);
+        }
     }
 }
 
@@ -304,7 +566,7 @@ pub fn format_reset_time(reset_at: Option<DateTime<Utc>>) -> String {
     };
     let now = Utc::now();
     if dt <= now {
-        return "скидання зараз".to_string();
+        return "очікує підтвердження".to_string();
     }
     let diff = dt - now;
     let total_mins = diff.num_minutes();
@@ -323,8 +585,16 @@ pub fn format_reset_time(reset_at: Option<DateTime<Utc>>) -> String {
     } else if hours > 0 {
         format!("через {}г {}хв · {}", hours, mins, local_dt.format("%H:%M"))
     } else {
-        format!("через {}хв · {}", mins, local_dt.format("%H:%M"))
+        format!("через {}хв · {}", mins.max(1), local_dt.format("%H:%M"))
     }
+}
+
+pub fn format_absolute_reset(reset_at: Option<DateTime<Utc>>) -> String {
+    let Some(dt) = reset_at else {
+        return "—".to_string();
+    };
+    let local_dt: DateTime<Local> = dt.with_timezone(&Local);
+    local_dt.format("%d.%m.%Y о %H:%M").to_string()
 }
 
 #[cfg(windows)]
@@ -358,7 +628,7 @@ pub fn update_layered_window_from_pixmap(
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w,
-                biHeight: -h, // top-down DIB
+                biHeight: -h,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -376,7 +646,6 @@ pub fn update_layered_window_from_pixmap(
         if !bits.is_null() {
             let src = pixmap.data();
             let dst = std::slice::from_raw_parts_mut(bits as *mut u8, src.len());
-            // tiny-skia stores premultiplied RGBA; Win32 UpdateLayeredWindow expects premultiplied BGRA
             for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
                 d[0] = s[2];
                 d[1] = s[1];

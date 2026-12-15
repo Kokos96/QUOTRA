@@ -1,4 +1,4 @@
-use super::{QuotaInfo, QuotaProvider};
+use super::{AvailabilityStatus, QuotaInfo, QuotaProvider};
 use anyhow::Result;
 use chrono::Utc;
 use directories::BaseDirs;
@@ -24,6 +24,10 @@ impl QuotaProvider for AntigravityProvider {
         "Antigravity"
     }
 
+    fn data_source(&self) -> &str {
+        "Локальна директорія ~/.gemini/antigravity"
+    }
+
     fn fetch_quota(
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<QuotaInfo>> + Send + '_>> {
@@ -32,10 +36,16 @@ impl QuotaProvider for AntigravityProvider {
                 .map(|b| b.home_dir().join(".gemini").join("antigravity").exists())
                 .unwrap_or(false);
 
-            let note = if has_dir {
-                "Локальна сесія активна · публічний API квот очікується"
+            let (status, note) = if has_dir {
+                (
+                    AvailabilityStatus::QuotaUnavailable,
+                    "Локальна сесія знайдена · публічний API квот відсутній",
+                )
             } else {
-                "Antigravity не знайдено на цьому ПК"
+                (
+                    AvailabilityStatus::Disconnected,
+                    "Antigravity не встановлено на цьому ПК",
+                )
             };
 
             Ok(QuotaInfo {
@@ -45,8 +55,9 @@ impl QuotaProvider for AntigravityProvider {
                 plan: None,
                 windows: Vec::new(),
                 last_updated: Utc::now(),
+                data_source: self.data_source().to_string(),
+                status,
                 status_note: Some(note.to_string()),
-                is_error: false,
             })
         })
     }

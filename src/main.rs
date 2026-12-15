@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod history;
 mod providers;
 mod ui;
 
@@ -16,13 +17,17 @@ fn main() {
 
 #[cfg(windows)]
 mod win_app {
-    use crate::config::{set_autostart, AppConfig, DisplayMode};
+    use crate::config::{set_autostart, AppConfig};
+    use crate::history::UsageHistory;
     use crate::providers::{
-        antigravity::AntigravityProvider, codex::CodexProvider, QuotaInfo, QuotaProvider,
+        antigravity::AntigravityProvider, codex::CodexProvider, AvailabilityStatus, QuotaInfo,
+        QuotaProvider,
     };
-    use crate::ui::flyout::win::{render_flyout, FlyoutAction, FlyoutLayout};
+    use crate::ui::flyout::win::render_flyout;
+    use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView};
     use crate::ui::render::Renderer;
-    use crate::ui::taskbar::win::{render_taskbar_pill, TaskbarAnchor};
+    use crate::ui::taskbar::win::render_taskbar_pill;
+    use crate::ui::taskbar::{PillInteraction, TaskbarAnchor};
     use std::cell::RefCell;
     use std::sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -47,7 +52,7 @@ mod win_app {
         RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu,
         TranslateMessage, HMENU, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
         MSG, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-        WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
+        WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
@@ -57,22 +62,25 @@ mod win_app {
     const TIMER_SYNC_ID: usize = 1;
 
     const CMD_REFRESH: u32 = 1001;
-    const CMD_TOGGLE_MODE: u32 = 1002;
+    const CMD_CYCLE_MODE: u32 = 1002;
     const CMD_AUTOSTART: u32 = 1003;
     const CMD_QUIT: u32 = 1004;
 
     struct SharedState {
         quotas: Arc<RwLock<Vec<QuotaInfo>>>,
+        history: Arc<RwLock<UsageHistory>>,
         refresh_notify: Arc<Notify>,
         refresh_interval: Arc<AtomicU64>,
+        history_enabled: Arc<AtomicBool>,
         refreshing: Arc<AtomicBool>,
         config: AppConfig,
         renderer: Renderer,
         pill_hwnd: HWND,
         flyout_hwnd: HWND,
         pill_hovered: bool,
+        pill_pressed: bool,
         flyout_open: bool,
-        show_settings: bool,
+        view: FlyoutView,
         flyout_hover: Option<FlyoutAction>,
         flyout_layout: FlyoutLayout,
         last_anchor: Option<TaskbarAnchor>,
@@ -90,7 +98,6 @@ mod win_app {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-            // Single-instance guard
             let mutex_name = wide("Local\\QUOTRA_SingleInstance_Mutex");
             let _mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
             if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -145,8 +152,8 @@ mod win_app {
                 WS_POPUP,
                 0,
                 0,
-                320,
-                220,
+                376,
+                260,
                 None,
                 None,
                 hinstance,
@@ -157,22 +164,27 @@ mod win_app {
             let config = AppConfig::load();
             let cached = AppConfig::load_cache();
             let quotas = Arc::new(RwLock::new(cached));
+            let history = Arc::new(RwLock::new(UsageHistory::load()));
             let refresh_notify = Arc::new(Notify::new());
             let refresh_interval = Arc::new(AtomicU64::new(config.refresh_interval_secs));
+            let history_enabled = Arc::new(AtomicBool::new(config.history_enabled));
             let refreshing = Arc::new(AtomicBool::new(false));
 
             let state = SharedState {
                 quotas: quotas.clone(),
+                history: history.clone(),
                 refresh_notify: refresh_notify.clone(),
                 refresh_interval: refresh_interval.clone(),
+                history_enabled: history_enabled.clone(),
                 refreshing: refreshing.clone(),
                 config,
                 renderer: Renderer::new(),
                 pill_hwnd,
                 flyout_hwnd,
                 pill_hovered: false,
+                pill_pressed: false,
                 flyout_open: false,
-                show_settings: false,
+                view: FlyoutView::Overview,
                 flyout_hover: None,
                 flyout_layout: FlyoutLayout::default(),
                 last_anchor: None,
@@ -188,8 +200,10 @@ mod win_app {
             spawn_poller(
                 pill_hwnd.0 as isize,
                 quotas,
+                history,
                 refresh_notify,
                 refresh_interval,
+                history_enabled,
                 refreshing,
             );
 
@@ -204,8 +218,10 @@ mod win_app {
     fn spawn_poller(
         pill_hwnd_raw: isize,
         quotas: Arc<RwLock<Vec<QuotaInfo>>>,
+        history: Arc<RwLock<UsageHistory>>,
         refresh_notify: Arc<Notify>,
         refresh_interval: Arc<AtomicU64>,
+        history_enabled: Arc<AtomicBool>,
         refreshing: Arc<AtomicBool>,
     ) {
         std::thread::spawn(move || {
@@ -224,24 +240,46 @@ mod win_app {
                     refreshing.store(true, Ordering::Relaxed);
                     notify_ui(pill_hwnd_raw);
 
+                    let previous = quotas.read().map(|g| g.clone()).unwrap_or_default();
                     let mut results = Vec::with_capacity(providers.len());
+
                     for p in &providers {
                         match p.fetch_quota().await {
                             Ok(info) => results.push(info),
-                            Err(e) => results.push(QuotaInfo {
-                                id: p.id().to_string(),
-                                short_name: p.short_name().to_string(),
-                                provider_name: p.name().to_string(),
-                                plan: None,
-                                windows: Vec::new(),
-                                last_updated: chrono::Utc::now(),
-                                status_note: Some(format!("{}", e)),
-                                is_error: true,
-                            }),
+                            Err(e) => {
+                                // Preserve last known valid windows as Stale instead of wiping them out
+                                if let Some(prev) = previous
+                                    .iter()
+                                    .find(|q| q.id == p.id() && !q.windows.is_empty())
+                                {
+                                    let mut stale = prev.clone();
+                                    stale.status = AvailabilityStatus::Stale;
+                                    stale.status_note = Some(format!("{}", e));
+                                    results.push(stale);
+                                } else {
+                                    results.push(QuotaInfo {
+                                        id: p.id().to_string(),
+                                        short_name: p.short_name().to_string(),
+                                        provider_name: p.name().to_string(),
+                                        plan: None,
+                                        windows: Vec::new(),
+                                        last_updated: chrono::Utc::now(),
+                                        data_source: p.data_source().to_string(),
+                                        status: AvailabilityStatus::Offline,
+                                        status_note: Some(format!("{}", e)),
+                                    });
+                                }
+                            }
                         }
                     }
 
                     AppConfig::save_cache(&results);
+                    if history_enabled.load(Ordering::Relaxed) {
+                        if let Ok(mut h) = history.write() {
+                            h.record_snapshot(&results);
+                            h.save();
+                        }
+                    }
                     if let Ok(mut guard) = quotas.write() {
                         *guard = results;
                     }
@@ -265,18 +303,30 @@ mod win_app {
         }
     }
 
+    fn current_pill_interaction(app: &SharedState) -> PillInteraction {
+        if app.pill_pressed {
+            PillInteraction::Pressed
+        } else if app.flyout_open {
+            PillInteraction::Active
+        } else if app.pill_hovered {
+            PillInteraction::Hovered
+        } else {
+            PillInteraction::Idle
+        }
+    }
+
     fn redraw_pill() {
         APP.with(|cell| {
             let mut borrow = cell.borrow_mut();
             let Some(app) = borrow.as_mut() else { return };
             let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let interaction = current_pill_interaction(app);
             if let Some(anchor) = render_taskbar_pill(
                 app.pill_hwnd,
                 &app.renderer,
                 &snapshot,
                 &app.config,
-                app.pill_hovered,
-                app.flyout_open,
+                interaction,
             ) {
                 app.last_anchor = Some(anchor);
             }
@@ -292,16 +342,18 @@ mod win_app {
             }
             let Some(anchor) = app.last_anchor else { return };
             let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let hist_snap = app.history.read().map(|h| h.clone()).unwrap_or_default();
             let is_ref = app.refreshing.load(Ordering::Relaxed);
             app.flyout_layout = render_flyout(
                 app.flyout_hwnd,
                 &app.renderer,
                 &snapshot,
+                &hist_snap,
                 &app.config,
                 &anchor,
-                app.show_settings,
+                &app.view,
                 is_ref,
-                app.flyout_hover,
+                app.flyout_hover.as_ref(),
             );
         });
     }
@@ -314,7 +366,7 @@ mod win_app {
             };
             app.flyout_open = !app.flyout_open;
             if !app.flyout_open {
-                app.show_settings = false;
+                app.view = FlyoutView::Overview;
                 app.flyout_hover = None;
             }
             app.flyout_open
@@ -332,31 +384,38 @@ mod win_app {
                 }
             });
         } else {
-            hide_flyout();
+            hide_flyout(true);
         }
     }
 
-    fn hide_flyout() {
-        APP.with(|cell| {
+    fn hide_flyout(force: bool) {
+        let should_hide = APP.with(|cell| {
             let mut borrow = cell.borrow_mut();
             if let Some(app) = borrow.as_mut() {
+                if !force && app.config.pinned {
+                    return false;
+                }
                 app.flyout_open = false;
-                app.show_settings = false;
+                app.view = FlyoutView::Overview;
                 app.flyout_hover = None;
                 unsafe {
                     let _ = ShowWindow(app.flyout_hwnd, SW_HIDE);
                 }
+                return true;
             }
+            false
         });
-        redraw_pill();
+        if should_hide {
+            redraw_pill();
+        }
     }
 
     fn show_context_menu(hwnd: HWND) {
-        let (is_multi, is_auto) = APP.with(|cell| {
+        let (mode_lbl, is_auto) = APP.with(|cell| {
             cell.borrow()
                 .as_ref()
-                .map(|a| (a.config.display_mode == DisplayMode::Multi, a.config.autostart))
-                .unwrap_or((false, false))
+                .map(|a| (a.config.display_mode.next().label_uk(), a.config.autostart))
+                .unwrap_or(("Компактний", false))
         });
 
         unsafe {
@@ -365,16 +424,12 @@ mod win_app {
             };
 
             let s_refresh = wide("Оновити зараз");
-            let s_mode = wide(if is_multi {
-                "Вигляд: Компактний"
-            } else {
-                "Вигляд: Детальний"
-            });
+            let s_mode = wide(&format!("Режим: {}", mode_lbl));
             let s_auto = wide("Автозапуск з Windows");
             let s_quit = wide("Вихід");
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_REFRESH as usize, PCWSTR(s_refresh.as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_TOGGLE_MODE as usize, PCWSTR(s_mode.as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_CYCLE_MODE as usize, PCWSTR(s_mode.as_ptr()));
             let _ = AppendMenuW(
                 menu,
                 MF_STRING | if is_auto { MF_CHECKED } else { MF_UNCHECKED },
@@ -401,10 +456,10 @@ mod win_app {
 
             match cmd.0 as u32 {
                 CMD_REFRESH => trigger_refresh(),
-                CMD_TOGGLE_MODE => {
+                CMD_CYCLE_MODE => {
                     APP.with(|cell| {
                         if let Some(app) = cell.borrow_mut().as_mut() {
-                            app.config.toggle_display_mode();
+                            app.config.cycle_display_mode();
                             app.config.save();
                         }
                     });
@@ -440,10 +495,41 @@ mod win_app {
     fn handle_flyout_action(action: FlyoutAction) {
         match action {
             FlyoutAction::Refresh => trigger_refresh(),
+            FlyoutAction::TogglePin => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.config.pinned = !app.config.pinned;
+                        app.config.save();
+                    }
+                });
+                redraw_flyout();
+            }
             FlyoutAction::ToggleSettings => {
                 APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.show_settings = !app.show_settings;
+                        app.view = if app.view == FlyoutView::Settings {
+                            FlyoutView::Overview
+                        } else {
+                            FlyoutView::Settings
+                        };
+                        app.flyout_hover = None;
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::BackToOverview => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.view = FlyoutView::Overview;
+                        app.flyout_hover = None;
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::OpenProvider(pid) => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.view = FlyoutView::ProviderDetail(pid);
                         app.flyout_hover = None;
                     }
                 });
@@ -461,10 +547,19 @@ mod win_app {
                 });
                 redraw_flyout();
             }
-            FlyoutAction::ToggleDisplayMode => {
+            FlyoutAction::CycleTheme => {
                 APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.config.toggle_display_mode();
+                        app.config.cycle_theme_mode();
+                        app.config.save();
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::CycleDisplayMode => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.config.cycle_display_mode();
                         app.config.save();
                     }
                 });
@@ -478,6 +573,27 @@ mod win_app {
                         app.refresh_interval
                             .store(app.config.refresh_interval_secs, Ordering::Relaxed);
                         app.config.save();
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleHistory => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.config.history_enabled = !app.config.history_enabled;
+                        app.history_enabled
+                            .store(app.config.history_enabled, Ordering::Relaxed);
+                        app.config.save();
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ClearHistory => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        if let Ok(mut h) = app.history.write() {
+                            h.clear();
+                        }
                     }
                 });
                 redraw_flyout();
@@ -546,17 +662,32 @@ mod win_app {
                 APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
                         app.pill_hovered = false;
+                        app.pill_pressed = false;
                     }
                 });
                 redraw_pill();
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.pill_pressed = true;
+                    }
+                });
+                redraw_pill();
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.pill_pressed = false;
+                    }
+                });
                 toggle_flyout();
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
-                hide_flyout();
+                hide_flyout(true);
                 show_context_menu(hwnd);
                 LRESULT(0)
             }
@@ -591,13 +722,13 @@ mod win_app {
             WM_ACTIVATE => {
                 let state = (wparam.0 & 0xFFFF) as u32;
                 if state == WA_INACTIVE {
-                    hide_flyout();
+                    hide_flyout(false);
                 }
                 LRESULT(0)
             }
             WM_KEYDOWN => {
                 if wparam.0 as u16 == VK_ESCAPE.0 {
-                    hide_flyout();
+                    hide_flyout(true);
                 }
                 LRESULT(0)
             }
@@ -655,6 +786,119 @@ mod win_app {
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+#[cfg(test)]
+mod qa_render_tests {
+    use crate::config::{AppConfig, DisplayMode};
+    use crate::history::{HistorySample, UsageHistory};
+    use crate::providers::{AvailabilityStatus, QuotaInfo, QuotaWindow};
+    use crate::ui::flyout::{render_flyout_pixmap, FlyoutView};
+    use crate::ui::render::Renderer;
+    use crate::ui::taskbar::{measure_pill_width_dip, render_taskbar_pixmap, PillInteraction};
+    use crate::ui::theme::ThemePalette;
+    use chrono::{Duration, Utc};
+
+    fn sample_quotas(codex_primary_pct: f32) -> Vec<QuotaInfo> {
+        vec![
+            QuotaInfo {
+                id: "codex".into(),
+                short_name: "CDX".into(),
+                provider_name: "Codex".into(),
+                plan: Some("Plus".into()),
+                windows: vec![
+                    QuotaWindow {
+                        id: "primary".into(),
+                        label: "Ліміт 5г".into(),
+                        remaining_percent: codex_primary_pct,
+                        used_percent: 100.0 - codex_primary_pct,
+                        reset_at: Some(Utc::now() + Duration::minutes(134)),
+                    },
+                    QuotaWindow {
+                        id: "secondary".into(),
+                        label: "Тижневий ліміт".into(),
+                        remaining_percent: 64.0,
+                        used_percent: 36.0,
+                        reset_at: Some(Utc::now() + Duration::hours(58)),
+                    },
+                ],
+                last_updated: Utc::now(),
+                data_source: "chatgpt.com/backend-api/wham/usage".into(),
+                status: AvailabilityStatus::Connected,
+                status_note: None,
+            },
+            QuotaInfo {
+                id: "antigravity".into(),
+                short_name: "AGY".into(),
+                provider_name: "Antigravity".into(),
+                plan: None,
+                windows: Vec::new(),
+                last_updated: Utc::now(),
+                data_source: "Локальна директорія ~/.gemini/antigravity".into(),
+                status: AvailabilityStatus::QuotaUnavailable,
+                status_note: Some("Локальна сесія знайдена · публічний API квот відсутній".into()),
+            },
+        ]
+    }
+
+    #[test]
+    fn test_render_visual_qa_snapshots() {
+        let out_dir = std::path::PathBuf::from("target/qa");
+        let _ = std::fs::create_dir_all(&out_dir);
+
+        let renderer = Renderer::new();
+        let cfg = AppConfig::default();
+        let quotas_ok = sample_quotas(82.0);
+        let quotas_crit = sample_quotas(6.0);
+
+        let mut hist = UsageHistory::default();
+        for i in 0..8 {
+            hist.samples.push(HistorySample {
+                recorded_at: Utc::now() - Duration::minutes((8 - i) * 15),
+                provider_id: "codex".into(),
+                window_id: "primary".into(),
+                remaining_percent: (96.0 - i as f32 * 4.5).max(10.0),
+                reset_at: None,
+            });
+        }
+
+        let cases = vec![
+            ("overview_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Overview),
+            ("overview_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Overview),
+            ("overview_critical_dark.png", &quotas_crit, ThemePalette::dark(), FlyoutView::Overview),
+            ("detail_codex_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::ProviderDetail("codex".into())),
+            ("settings_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings),
+            ("settings_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Settings),
+        ];
+
+        for (file, q, pal, view) in cases {
+            let (pm, layout) = render_flyout_pixmap(&renderer, q, &hist, &cfg, &pal, &view, false, None, 1.5);
+            let pm = pm.expect("flyout pixmap");
+            assert!(layout.width > 300 && layout.height > 150);
+            pm.save_png(out_dir.join(file)).expect("save png");
+        }
+
+        // Render all 3 taskbar modes on dark taskbar
+        for (name, mode) in [
+            ("taskbar_minimal.png", DisplayMode::Minimal),
+            ("taskbar_compact.png", DisplayMode::Compact),
+            ("taskbar_detailed.png", DisplayMode::Detailed),
+        ] {
+            let w_dip = measure_pill_width_dip(&renderer, &quotas_crit, mode);
+            let pm = render_taskbar_pixmap(
+                &renderer,
+                &quotas_crit,
+                mode,
+                false,
+                PillInteraction::Hovered,
+                (w_dip * 1.5).round() as u32,
+                (38.0_f32 * 1.5).round() as u32,
+                1.5,
+            )
+            .expect("taskbar pixmap");
+            pm.save_png(out_dir.join(name)).expect("save taskbar png");
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::{QuotaInfo, QuotaProvider, QuotaWindow};
+use super::{AvailabilityStatus, QuotaInfo, QuotaProvider, QuotaWindow};
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, TimeZone, Utc};
 use directories::BaseDirs;
@@ -70,7 +70,7 @@ struct RateWindow {
     reset_after_seconds: Option<i64>,
 }
 
-fn parse_window(w: &RateWindow, default_label: &str) -> QuotaWindow {
+fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> QuotaWindow {
     let used = w.used_percent.unwrap_or(0.0).clamp(0.0, 100.0);
     let remaining = (100.0 - used).clamp(0.0, 100.0);
 
@@ -89,8 +89,10 @@ fn parse_window(w: &RateWindow, default_label: &str) -> QuotaWindow {
     };
 
     QuotaWindow {
+        id: id.to_string(),
         label,
         remaining_percent: remaining,
+        used_percent: used,
         reset_at,
     }
 }
@@ -103,10 +105,10 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
 
     let mut windows = Vec::new();
     if let Some(ref primary) = rl.primary_window {
-        windows.push(parse_window(primary, "Ліміт 5г"));
+        windows.push(parse_window(primary, "primary", "Ліміт 5г"));
     }
     if let Some(ref secondary) = rl.secondary_window {
-        windows.push(parse_window(secondary, "Тижневий ліміт"));
+        windows.push(parse_window(secondary, "secondary", "Тижневий ліміт"));
     }
 
     if windows.is_empty() {
@@ -121,6 +123,8 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
         }
     });
 
+    let exhausted = windows.iter().any(|w| w.remaining_percent <= 0.01);
+
     Ok(QuotaInfo {
         id: "codex".to_string(),
         short_name: "CDX".to_string(),
@@ -128,8 +132,13 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
         plan,
         windows,
         last_updated: Utc::now(),
+        data_source: "chatgpt.com/backend-api/wham/usage".to_string(),
+        status: if exhausted {
+            AvailabilityStatus::Exhausted
+        } else {
+            AvailabilityStatus::Connected
+        },
         status_note: None,
-        is_error: false,
     })
 }
 
@@ -146,11 +155,31 @@ impl QuotaProvider for CodexProvider {
         "Codex"
     }
 
+    fn data_source(&self) -> &str {
+        "chatgpt.com/backend-api/wham/usage"
+    }
+
     fn fetch_quota(
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<QuotaInfo>> + Send + '_>> {
         Box::pin(async move {
-            let (token, account_id) = Self::read_credentials()?;
+            let (token, account_id) = match Self::read_credentials() {
+                Ok(c) => c,
+                Err(e) => {
+                    return Ok(QuotaInfo {
+                        id: self.id().to_string(),
+                        short_name: self.short_name().to_string(),
+                        provider_name: self.name().to_string(),
+                        plan: None,
+                        windows: Vec::new(),
+                        last_updated: Utc::now(),
+                        data_source: self.data_source().to_string(),
+                        status: AvailabilityStatus::AuthRequired,
+                        status_note: Some(e.to_string()),
+                    });
+                }
+            };
+
             let mut req = self
                 .client
                 .get("https://chatgpt.com/backend-api/wham/usage")
@@ -162,10 +191,29 @@ impl QuotaProvider for CodexProvider {
                 req = req.header("chatgpt-account-id", acc);
             }
 
-            let resp = req.send().await?;
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    return Err(anyhow!("Офлайн або таймаут мережі: {}", e));
+                }
+            };
+
             let status = resp.status();
             if status.as_u16() == 401 || status.as_u16() == 403 {
-                return Err(anyhow!("Токен застарів — оновіть вхід у Codex"));
+                return Ok(QuotaInfo {
+                    id: self.id().to_string(),
+                    short_name: self.short_name().to_string(),
+                    provider_name: self.name().to_string(),
+                    plan: None,
+                    windows: Vec::new(),
+                    last_updated: Utc::now(),
+                    data_source: self.data_source().to_string(),
+                    status: AvailabilityStatus::AuthRequired,
+                    status_note: Some("Токен застарів — оновіть вхід у Codex".to_string()),
+                });
+            }
+            if status.as_u16() == 429 {
+                return Err(anyhow!("Перевищено частоту запитів (HTTP 429)"));
             }
             if !status.is_success() {
                 return Err(anyhow!("API повернув HTTP {}", status.as_u16()));
@@ -201,10 +249,28 @@ mod tests {
         let info = parse_wham_usage(sample).unwrap();
         assert_eq!(info.provider_name, "Codex");
         assert_eq!(info.plan.as_deref(), Some("Plus"));
+        assert_eq!(info.status, AvailabilityStatus::Connected);
         assert_eq!(info.windows.len(), 2);
         assert_eq!(info.windows[0].label, "Ліміт 5г");
         assert!((info.windows[0].remaining_percent - 81.5).abs() < 0.01);
         assert_eq!(info.windows[1].label, "Тижневий ліміт");
         assert!((info.windows[1].remaining_percent - 58.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_parse_wham_usage_exhausted() {
+        let sample = r#"{
+            "plan_type": "pro",
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 100.0,
+                    "limit_window_seconds": 18000,
+                    "reset_after_seconds": 1200
+                }
+            }
+        }"#;
+        let info = parse_wham_usage(sample).unwrap();
+        assert_eq!(info.status, AvailabilityStatus::Exhausted);
+        assert_eq!(info.windows[0].remaining_percent, 0.0);
     }
 }

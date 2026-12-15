@@ -1,12 +1,15 @@
 use crate::providers::QuotaInfo;
+use crate::ui::theme::ThemeMode;
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DisplayMode {
+    Minimal,
     Compact,
-    Multi,
+    #[serde(alias = "Multi")]
+    Detailed,
 }
 
 impl Default for DisplayMode {
@@ -15,29 +18,60 @@ impl Default for DisplayMode {
     }
 }
 
+impl DisplayMode {
+    pub fn label_uk(&self) -> &'static str {
+        match self {
+            Self::Minimal => "Мінімальний",
+            Self::Compact => "Компактний",
+            Self::Detailed => "Детальний",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Minimal => Self::Compact,
+            Self::Compact => Self::Detailed,
+            Self::Detailed => Self::Minimal,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub display_mode: DisplayMode,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
     #[serde(default = "default_refresh_secs")]
     pub refresh_interval_secs: u64,
     #[serde(default)]
     pub x_offset: i32,
     #[serde(default)]
     pub autostart: bool,
+    #[serde(default = "default_true")]
+    pub history_enabled: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 fn default_refresh_secs() -> u64 {
     180
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             display_mode: DisplayMode::Compact,
+            theme_mode: ThemeMode::System,
             refresh_interval_secs: default_refresh_secs(),
             x_offset: 0,
             autostart: false,
+            history_enabled: true,
+            pinned: false,
         }
     }
 }
@@ -101,10 +135,15 @@ impl AppConfig {
         };
     }
 
-    pub fn toggle_display_mode(&mut self) {
-        self.display_mode = match self.display_mode {
-            DisplayMode::Compact => DisplayMode::Multi,
-            DisplayMode::Multi => DisplayMode::Compact,
+    pub fn cycle_display_mode(&mut self) {
+        self.display_mode = self.display_mode.next();
+    }
+
+    pub fn cycle_theme_mode(&mut self) {
+        self.theme_mode = match self.theme_mode {
+            ThemeMode::System => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::System,
         };
     }
 }
@@ -212,4 +251,20 @@ pub fn set_autostart(_enable: bool) -> bool {
 #[cfg(not(windows))]
 pub fn is_autostart_enabled() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_config_backward_compat_multi_alias() {
+        let legacy_json = r#"{"display_mode":"Multi","refresh_interval_secs":300,"x_offset":-8,"autostart":true}"#;
+        let cfg: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(cfg.display_mode, DisplayMode::Detailed);
+        assert_eq!(cfg.theme_mode, ThemeMode::System);
+        assert_eq!(cfg.refresh_interval_secs, 300);
+        assert_eq!(cfg.x_offset, -8);
+        assert!(cfg.history_enabled);
+    }
 }
