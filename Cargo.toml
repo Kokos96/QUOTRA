@@ -8,6 +8,7 @@ description = "Minimalist Windows system tray widget for tracking AI usage limit
 eframe = "0.29"
 egui = "0.29"
 tray-icon = "0.19"
+image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
