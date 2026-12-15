@@ -12,6 +12,14 @@ impl AntigravityProvider {
 }
 
 impl QuotaProvider for AntigravityProvider {
+    fn id(&self) -> &str {
+        "antigravity"
+    }
+
+    fn short_name(&self) -> &str {
+        "AGY"
+    }
+
     fn name(&self) -> &str {
         "Antigravity"
     }
@@ -25,17 +33,20 @@ impl QuotaProvider for AntigravityProvider {
                 .unwrap_or(false);
 
             let note = if has_dir {
-                "Local session detected (API sync pending)"
+                "Локальна сесія активна · публічний API квот очікується"
             } else {
-                "Antigravity config not found"
+                "Antigravity не знайдено на цьому ПК"
             };
 
             Ok(QuotaInfo {
+                id: self.id().to_string(),
+                short_name: self.short_name().to_string(),
                 provider_name: self.name().to_string(),
-                remaining_percent: 100.0,
-                reset_at: None,
+                plan: None,
+                windows: Vec::new(),
                 last_updated: Utc::now(),
                 status_note: Some(note.to_string()),
+                is_error: false,
             })
         })
     }

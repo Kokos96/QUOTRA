@@ -6,8 +6,8 @@
   <p>
     <img src="https://img.shields.io/badge/Rust-1.100%2B-orange?style=flat-square&logo=rust" alt="Rust" />
     <img src="https://img.shields.io/badge/Platform-Windows%2011%2F10-0078D6?style=flat-square&logo=windows" alt="Windows" />
-    <img src="https://img.shields.io/badge/Binary-~4.9%20MB-success?style=flat-square" alt="Binary Size" />
-    <img src="https://img.shields.io/badge/RAM-~5--15%20MB-blueviolet?style=flat-square" alt="RAM Usage" />
+    <img src="https://img.shields.io/badge/Binary-~2.5%20MB-success?style=flat-square" alt="Binary Size" />
+    <img src="https://img.shields.io/badge/RAM-~4--8%20MB-blueviolet?style=flat-square" alt="RAM Usage" />
   </p>
 </div>
 
@@ -18,10 +18,10 @@
 **QUOTRA** — це ультралегкий нативний Windows-віджет (`.exe`) на **Rust**, який живе в системному треї поруч із годинником і показує залишок квот (`%`) та точний час до скидання для **Codex**, **Antigravity** та інших AI-інструментів — **навіть коли самі IDE та агентні середовища повністю закриті**.
 
 ### Чому QUOTRA?
-- **Майже нульове навантаження**: ~5–15 MB RAM, ~0% CPU у режимі очікування (жодного Electron/Chromium).
-- **Один автономний `.exe`**: не потребує встановленого Rust, Node.js чи .NET на ПК користувача.
-- **Мінімалістичний UI**: темний поповер у стилі Windows 11 по кліку на іконку в треї.
-- **Модульна архітектура**: легко додавати нові провайдери через спільний `QuotaProvider` trait.
+- **Нативний віджет прямо в панелі завдань Windows 11** (зліва від `^`), який автоматично ховається під час повноекранних ігор та відео.
+- **Майже нульове навантаження**: чистий Win32 + `tiny-skia` + `Segoe UI` (без Electron та без OpenGL), ~4–8 MB RAM, ~0% CPU у простої.
+- **Один автономний `.exe` (~2.5 MB)**: із вшитим логотипом QUOTRA та Per-Monitor DPI v2 — не потребує встановленого Rust, Node.js чи .NET.
+- **Windows 11 Flyout + Налаштування**: 5-годинний і тижневий ліміти Codex, таймери скидання, автозапуск з Windows, перемикач вигляду (`Компактний` / `Детальний`), кешування та підгонка позиції в барі.
 
 ---
 
