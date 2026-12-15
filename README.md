@@ -31,7 +31,7 @@
 | Provider | Status | Capabilities | Data Source |
 | :--- | :--- | :--- | :--- |
 | **OpenAI Codex** | Supported | 5-hour & Weekly windows, plan badge, reset timers | `%USERPROFILE%\.codex\auth.json` + usage API |
-| **Google Antigravity** | Partial | Local session presence detection | `%USERPROFILE%\.gemini\antigravity` |
+| **Google Antigravity** | Supported | Gemini 5-hour & Weekly limits, reset timers | Official `agy -p "/usage"` CLI |
 | **Claude Code / Cursor / Copilot** | Planned | Modular `QuotaProvider` adapter interface | — |
 
 See [docs/PROVIDER_CAPABILITIES.md](docs/PROVIDER_CAPABILITIES.md) and [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) for technical specifications.
