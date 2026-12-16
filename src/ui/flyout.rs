@@ -2,8 +2,8 @@ use crate::config::AppConfig;
 use crate::history::UsageHistory;
 use crate::providers::QuotaInfo;
 use crate::ui::render::{
-    draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset, format_reset_time,
-    stroke_line, stroke_rounded_rect, RectF, Renderer, VectorIcon,
+    draw_provider_icon, draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset,
+    format_reset_time, stroke_line, stroke_rounded_rect, ProviderIcon, RectF, Renderer, VectorIcon,
 };
 use crate::ui::theme::{radius, space, QuotaLevel, ThemeMode, ThemePalette};
 use chrono::Local;
@@ -512,17 +512,27 @@ fn render_overview(
             let cw = content_w - 24.0 * s;
             let mut cy = y + 11.0 * s;
 
-            // Provider name + Plan badge
+            // Provider icon + name + Plan badge
+            let p_icon_sz = 15.0 * s;
+            draw_provider_icon(
+                pixmap,
+                ProviderIcon::from_id(&q.id),
+                cx + p_icon_sz * 0.5,
+                cy + 9.0 * s,
+                p_icon_sz,
+                palette.text_primary,
+            );
+            let name_x = cx + p_icon_sz + 7.0 * s;
             renderer.draw_text(
                 pixmap,
                 &q.provider_name,
-                cx,
+                name_x,
                 cy,
                 14.5 * s,
                 palette.text_primary,
                 true,
             );
-            let mut bx = cx + renderer.measure_text(&q.provider_name, 14.5 * s, true) + 7.0 * s;
+            let mut bx = name_x + renderer.measure_text(&q.provider_name, 14.5 * s, true) + 7.0 * s;
 
             if let Some(plan) = &q.plan {
                 let pw = renderer.measure_text(plan, 10.5 * s, true) + 10.0 * s;

@@ -34,6 +34,27 @@ pub enum VectorIcon {
     Warning,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderIcon {
+    Codex,
+    Antigravity,
+    Claude,
+    DeepSeek,
+    Generic,
+}
+
+impl ProviderIcon {
+    pub fn from_id(id: &str) -> Self {
+        match id.to_lowercase().as_str() {
+            "codex" | "openai" | "chatgpt" => Self::Codex,
+            "antigravity" | "agy" | "gemini" => Self::Antigravity,
+            "claude" | "claude-code" | "anthropic" => Self::Claude,
+            "deepseek" => Self::DeepSeek,
+            _ => Self::Generic,
+        }
+    }
+}
+
 struct DecodedImage {
     w: u32,
     h: u32,
@@ -556,6 +577,125 @@ pub fn draw_vector_icon(
                 color,
             );
             fill_circle(pixmap, cx, cy + size * 0.20, sw * 0.65, color);
+        }
+    }
+}
+
+/// Draws crisp minimalist monochrome vector brand icons for AI providers.
+pub fn draw_provider_icon(
+    pixmap: &mut Pixmap,
+    icon: ProviderIcon,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    color: Color,
+) {
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    paint.anti_alias = true;
+    let sw = (size * 0.105).max(1.15);
+    let stroke = Stroke {
+        width: sw,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+
+    match icon {
+        ProviderIcon::Codex => {
+            // OpenAI / ChatGPT-style 6-petal geometric rosette
+            let r_orbit = size * 0.21;
+            let r_petal = size * 0.17;
+            for i in 0..6 {
+                let ang = (i as f32) * (PI / 3.0) - PI / 6.0;
+                let px = cx + r_orbit * ang.cos();
+                let py = cy + r_orbit * ang.sin();
+                if let Some(c) = PathBuilder::from_circle(px, py, r_petal) {
+                    pixmap.stroke_path(&c, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+        }
+        ProviderIcon::Antigravity => {
+            // Stylized geometric Antigravity 'A' chevron with inner levitating bar
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - size * 0.34, cy + size * 0.34);
+            pb.line_to(cx, cy - size * 0.36);
+            pb.line_to(cx + size * 0.34, cy + size * 0.34);
+            // Floating curved/angled crossbar
+            pb.move_to(cx - size * 0.18, cy + size * 0.10);
+            pb.quad_to(cx, cy - size * 0.02, cx + size * 0.18, cy + size * 0.10);
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        ProviderIcon::Claude => {
+            // Anthropic / Claude 8-ray spark starburst
+            let r_long = size * 0.40;
+            let r_short = size * 0.28;
+            let r_inner = size * 0.09;
+            for i in 0..8 {
+                let ang = (i as f32) * (PI / 4.0);
+                let r_out = if i % 2 == 0 { r_long } else { r_short };
+                stroke_line(
+                    pixmap,
+                    cx + r_inner * ang.cos(),
+                    cy + r_inner * ang.sin(),
+                    cx + r_out * ang.cos(),
+                    cy + r_out * ang.sin(),
+                    sw * 1.05,
+                    color,
+                );
+            }
+        }
+        ProviderIcon::DeepSeek => {
+            // Minimalist geometric whale silhouette (body + tail fin + eye dot)
+            let mut pb = PathBuilder::new();
+            // Rounded whale body
+            pb.move_to(cx - size * 0.36, cy + size * 0.06);
+            pb.cubic_to(
+                cx - size * 0.36,
+                cy - size * 0.30,
+                cx + size * 0.14,
+                cy - size * 0.30,
+                cx + size * 0.18,
+                cy + size * 0.04,
+            );
+            // Tail sweep up-right
+            pb.cubic_to(
+                cx + size * 0.24,
+                cy - size * 0.12,
+                cx + size * 0.38,
+                cy - size * 0.16,
+                cx + size * 0.40,
+                cy - size * 0.24,
+            );
+            pb.cubic_to(
+                cx + size * 0.36,
+                cy + size * 0.02,
+                cx + size * 0.26,
+                cy + size * 0.24,
+                cx + size * 0.02,
+                cy + size * 0.26,
+            );
+            // Flat belly back to nose
+            pb.cubic_to(
+                cx - size * 0.24,
+                cy + size * 0.28,
+                cx - size * 0.36,
+                cy + size * 0.20,
+                cx - size * 0.36,
+                cy + size * 0.06,
+            );
+            pb.close();
+            if let Some(p) = pb.finish() {
+                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+            fill_circle(pixmap, cx - size * 0.18, cy - size * 0.02, sw * 0.75, color);
+        }
+        ProviderIcon::Generic => {
+            if let Some(c) = PathBuilder::from_circle(cx, cy, size * 0.32) {
+                pixmap.stroke_path(&c, &paint, &stroke, Transform::identity(), None);
+            }
         }
     }
 }

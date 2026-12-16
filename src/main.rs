@@ -900,5 +900,28 @@ mod qa_render_tests {
             .expect("taskbar pixmap");
             pm.save_png(out_dir.join(name)).expect("save taskbar png");
         }
+
+        // Render provider icons sheet (Codex, Antigravity, Claude, DeepSeek)
+        {
+            use crate::ui::render::{draw_provider_icon, fill_rounded_rect, ProviderIcon};
+            let mut sheet = tiny_skia::Pixmap::new(320, 72).unwrap();
+            let pal = ThemePalette::dark();
+            fill_rounded_rect(&mut sheet, 0.0, 0.0, 320.0, 72.0, 10.0, pal.bg);
+            for (i, icon) in [
+                ProviderIcon::Codex,
+                ProviderIcon::Antigravity,
+                ProviderIcon::Claude,
+                ProviderIcon::DeepSeek,
+            ]
+            .iter()
+            .enumerate()
+            {
+                let cx = 44.0 + i as f32 * 76.0;
+                draw_provider_icon(&mut sheet, *icon, cx, 36.0, 32.0, pal.text_primary);
+            }
+            sheet
+                .save_png(out_dir.join("provider_icons_qa.png"))
+                .expect("save icons sheet");
+        }
     }
 }

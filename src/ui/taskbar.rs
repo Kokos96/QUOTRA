@@ -1,6 +1,8 @@
 use crate::config::DisplayMode;
 use crate::providers::QuotaInfo;
-use crate::ui::render::{fill_circle, fill_rounded_rect, stroke_rounded_rect, Renderer};
+use crate::ui::render::{
+    draw_provider_icon, fill_circle, fill_rounded_rect, stroke_rounded_rect, ProviderIcon, Renderer,
+};
 use crate::ui::theme::{QuotaLevel, ThemePalette};
 use tiny_skia::{Color, Pixmap};
 
@@ -45,12 +47,13 @@ pub fn measure_pill_width_dip(
                     if idx > 0 {
                         w += 10.0; // separator spacing
                     }
-                    let label = format_provider_chip(q);
-                    w += 6.0 + 4.5 + renderer.measure_text(&label, font_size, true);
+                    let pct_txt = format_provider_pct(q);
+                    // dot (5.2) + gap (4) + icon (13) + gap (4.5) + pct text
+                    w += 5.2 + 4.0 + 13.0 + 4.5 + renderer.measure_text(&pct_txt, font_size, true);
                 }
                 w += 10.0;
             }
-            w.max(88.0)
+            w.max(84.0)
         }
     }
 }
@@ -197,16 +200,27 @@ pub fn render_taskbar_pixmap(
                         dot_r,
                         palette.level_color(q.level()),
                     );
-                    cx += dot_r * 2.0 + 4.5 * s;
+                    cx += dot_r * 2.0 + 4.0 * s;
 
-                    let chip = format_provider_chip(q);
-                    let chip_color = if q.most_critical_window().is_some() {
+                    let icon_sz = 13.0 * s;
+                    let icon_col = if q.most_critical_window().is_some() {
                         palette.text_primary
                     } else {
                         palette.text_muted
                     };
-                    renderer.draw_text(&mut pixmap, &chip, cx, text_y, font_size, chip_color, true);
-                    cx += renderer.measure_text(&chip, font_size, true);
+                    draw_provider_icon(
+                        &mut pixmap,
+                        ProviderIcon::from_id(&q.id),
+                        cx + icon_sz * 0.5,
+                        hf * 0.5,
+                        icon_sz,
+                        icon_col,
+                    );
+                    cx += icon_sz + 4.5 * s;
+
+                    let pct_txt = format_provider_pct(q);
+                    renderer.draw_text(&mut pixmap, &pct_txt, cx, text_y, font_size, icon_col, true);
+                    cx += renderer.measure_text(&pct_txt, font_size, true);
                 }
             }
         }
@@ -215,10 +229,10 @@ pub fn render_taskbar_pixmap(
     Some(pixmap)
 }
 
-fn format_provider_chip(q: &QuotaInfo) -> String {
+fn format_provider_pct(q: &QuotaInfo) -> String {
     match q.most_critical_window() {
-        Some(w) => format!("{} {:.0}%", q.short_name, w.remaining_percent),
-        None => format!("{} —", q.short_name),
+        Some(w) => format!("{:.0}%", w.remaining_percent),
+        None => "—".to_string(),
     }
 }
 
