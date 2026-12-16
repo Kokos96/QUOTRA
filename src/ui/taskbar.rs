@@ -1,7 +1,7 @@
 use crate::config::DisplayMode;
 use crate::providers::QuotaInfo;
 use crate::ui::render::{
-    draw_provider_icon, fill_circle, fill_rounded_rect, stroke_rounded_rect, ProviderIcon, Renderer,
+    fill_circle, fill_rounded_rect, stroke_rounded_rect, ProviderIcon, Renderer,
 };
 use crate::ui::theme::{QuotaLevel, ThemePalette};
 use tiny_skia::{Color, Pixmap};
@@ -202,13 +202,13 @@ pub fn render_taskbar_pixmap(
                     );
                     cx += dot_r * 2.0 + 4.0 * s;
 
-                    let icon_sz = 13.0 * s;
+                    let icon_sz = 14.0 * s;
                     let icon_col = if q.most_critical_window().is_some() {
                         palette.text_primary
                     } else {
                         palette.text_muted
                     };
-                    draw_provider_icon(
+                    renderer.draw_provider_brand(
                         &mut pixmap,
                         ProviderIcon::from_id(&q.id),
                         cx + icon_sz * 0.5,

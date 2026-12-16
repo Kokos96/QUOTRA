@@ -2,7 +2,7 @@ use crate::config::AppConfig;
 use crate::history::UsageHistory;
 use crate::providers::QuotaInfo;
 use crate::ui::render::{
-    draw_provider_icon, draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset,
+    draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset,
     format_reset_time, stroke_line, stroke_rounded_rect, ProviderIcon, RectF, Renderer, VectorIcon,
 };
 use crate::ui::theme::{radius, space, QuotaLevel, ThemeMode, ThemePalette};
@@ -513,8 +513,8 @@ fn render_overview(
             let mut cy = y + 11.0 * s;
 
             // Provider icon + name + Plan badge
-            let p_icon_sz = 15.0 * s;
-            draw_provider_icon(
+            let p_icon_sz = 16.0 * s;
+            renderer.draw_provider_brand(
                 pixmap,
                 ProviderIcon::from_id(&q.id),
                 cx + p_icon_sz * 0.5,

@@ -7,6 +7,9 @@ use tiny_skia::{
 
 const LOGO_WHITE_PNG: &[u8] = include_bytes!("../../logo/white/QUOTRA_White.png");
 const LOGO_DARK_PNG: &[u8] = include_bytes!("../../logo/black/QUOTRA.png");
+const ICON_CODEX_PNG: &[u8] = include_bytes!("../../assets/icons/codex.png");
+const ICON_ANTIGRAVITY_PNG: &[u8] = include_bytes!("../../assets/icons/antigravity.png");
+const ICON_CLAUDE_PNG: &[u8] = include_bytes!("../../assets/icons/claude.png");
 
 #[derive(Debug, Clone, Copy)]
 pub struct RectF {
@@ -87,6 +90,9 @@ pub struct Renderer {
     pub font_semibold: Option<FontArc>,
     logo_white: DecodedImage,
     logo_dark: DecodedImage,
+    icon_codex: DecodedImage,
+    icon_antigravity: DecodedImage,
+    icon_claude: DecodedImage,
 }
 
 impl Renderer {
@@ -112,6 +118,9 @@ impl Renderer {
             font_semibold: semibold,
             logo_white: DecodedImage::from_png(LOGO_WHITE_PNG),
             logo_dark: DecodedImage::from_png(LOGO_DARK_PNG),
+            icon_codex: DecodedImage::from_png(ICON_CODEX_PNG),
+            icon_antigravity: DecodedImage::from_png(ICON_ANTIGRAVITY_PNG),
+            icon_claude: DecodedImage::from_png(ICON_CLAUDE_PNG),
         }
     }
 
@@ -247,68 +256,100 @@ impl Renderer {
         } else {
             &self.logo_dark
         };
-        if img.w == 0 || img.h == 0 || size == 0 {
-            return;
-        }
-        let pw = pixmap.width() as i32;
-        let ph = pixmap.height() as i32;
-        let data = pixmap.data_mut();
+        draw_decoded_image(pixmap, img, dx, dy, size);
+    }
 
-        for y in 0..size {
-            let py = dy + y as i32;
-            if py < 0 || py >= ph {
+    pub fn draw_provider_brand(
+        &self,
+        pixmap: &mut Pixmap,
+        icon: ProviderIcon,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        fallback_color: Color,
+    ) {
+        let sz = size.round().max(1.0) as u32;
+        let dx = (cx - sz as f32 * 0.5).round() as i32;
+        let dy = (cy - sz as f32 * 0.5).round() as i32;
+        match icon {
+            ProviderIcon::Codex if self.icon_codex.w > 0 => {
+                draw_decoded_image(pixmap, &self.icon_codex, dx, dy, sz);
+            }
+            ProviderIcon::Antigravity if self.icon_antigravity.w > 0 => {
+                draw_decoded_image(pixmap, &self.icon_antigravity, dx, dy, sz);
+            }
+            ProviderIcon::Claude if self.icon_claude.w > 0 => {
+                draw_decoded_image(pixmap, &self.icon_claude, dx, dy, sz);
+            }
+            _ => {
+                draw_provider_icon(pixmap, icon, cx, cy, size, fallback_color);
+            }
+        }
+    }
+}
+
+fn draw_decoded_image(pixmap: &mut Pixmap, img: &DecodedImage, dx: i32, dy: i32, size: u32) {
+    if img.w == 0 || img.h == 0 || size == 0 {
+        return;
+    }
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+    let data = pixmap.data_mut();
+
+    for y in 0..size {
+        let py = dy + y as i32;
+        if py < 0 || py >= ph {
+            continue;
+        }
+        let sy = ((y as f32 + 0.5) * img.h as f32 / size as f32)
+            .clamp(0.0, (img.h - 1) as f32);
+        let sy0 = sy.floor() as u32;
+        let sy1 = (sy0 + 1).min(img.h - 1);
+        let fy = sy - sy0 as f32;
+
+        for x in 0..size {
+            let px = dx + x as i32;
+            if px < 0 || px >= pw {
                 continue;
             }
-            let sy = ((y as f32 + 0.5) * img.h as f32 / size as f32)
-                .clamp(0.0, (img.h - 1) as f32);
-            let sy0 = sy.floor() as u32;
-            let sy1 = (sy0 + 1).min(img.h - 1);
-            let fy = sy - sy0 as f32;
+            let sx = ((x as f32 + 0.5) * img.w as f32 / size as f32)
+                .clamp(0.0, (img.w - 1) as f32);
+            let sx0 = sx.floor() as u32;
+            let sx1 = (sx0 + 1).min(img.w - 1);
+            let fx = sx - sx0 as f32;
 
-            for x in 0..size {
-                let px = dx + x as i32;
-                if px < 0 || px >= pw {
-                    continue;
-                }
-                let sx = ((x as f32 + 0.5) * img.w as f32 / size as f32)
-                    .clamp(0.0, (img.w - 1) as f32);
-                let sx0 = sx.floor() as u32;
-                let sx1 = (sx0 + 1).min(img.w - 1);
-                let fx = sx - sx0 as f32;
+            let sample = |ux: u32, uy: u32| -> [f32; 4] {
+                let i = ((uy * img.w + ux) * 4) as usize;
+                [
+                    img.rgba[i] as f32,
+                    img.rgba[i + 1] as f32,
+                    img.rgba[i + 2] as f32,
+                    img.rgba[i + 3] as f32,
+                ]
+            };
 
-                let sample = |ux: u32, uy: u32| -> [f32; 4] {
-                    let i = ((uy * img.w + ux) * 4) as usize;
-                    [
-                        img.rgba[i] as f32,
-                        img.rgba[i + 1] as f32,
-                        img.rgba[i + 2] as f32,
-                        img.rgba[i + 3] as f32,
-                    ]
-                };
+            let c00 = sample(sx0, sy0);
+            let c10 = sample(sx1, sy0);
+            let c01 = sample(sx0, sy1);
+            let c11 = sample(sx1, sy1);
 
-                let c00 = sample(sx0, sy0);
-                let c10 = sample(sx1, sy0);
-                let c01 = sample(sx0, sy1);
-                let c11 = sample(sx1, sy1);
-
-                let mut c = [0.0_f32; 4];
-                for ch in 0..4 {
-                    let top = c00[ch] * (1.0 - fx) + c10[ch] * fx;
-                    let bot = c01[ch] * (1.0 - fx) + c11[ch] * fx;
-                    c[ch] = top * (1.0 - fy) + bot * fy;
-                }
-
-                let a = (c[3] / 255.0).clamp(0.0, 1.0);
-                if a <= 0.004 {
-                    continue;
-                }
-                let inv = 1.0 - a;
-                let idx = ((py * pw + px) * 4) as usize;
-                data[idx] = (c[0] * a + data[idx] as f32 * inv).min(255.0) as u8;
-                data[idx + 1] = (c[1] * a + data[idx + 1] as f32 * inv).min(255.0) as u8;
-                data[idx + 2] = (c[2] * a + data[idx + 2] as f32 * inv).min(255.0) as u8;
-                data[idx + 3] = (c[3] + data[idx + 3] as f32 * inv).min(255.0) as u8;
+            let mut c = [0.0_f32; 4];
+            for ch in 0..4 {
+                let top = c00[ch] * (1.0 - fx) + c10[ch] * fx;
+                let bot = c01[ch] * (1.0 - fx) + c11[ch] * fx;
+                c[ch] = top * (1.0 - fy) + bot * fy;
             }
+
+            let a = (c[3] / 255.0).clamp(0.0, 1.0);
+            if a <= 0.004 {
+                continue;
+            }
+            let inv = 1.0 - a;
+            let idx = ((py * pw + px) * 4) as usize;
+            data[idx] = (c[0] * a + data[idx] as f32 * inv).min(255.0) as u8;
+            data[idx + 1] = (c[1] * a + data[idx + 1] as f32 * inv).min(255.0) as u8;
+            data[idx + 2] = (c[2] * a + data[idx + 2] as f32 * inv).min(255.0) as u8;
+            data[idx + 3] = (c[3] + data[idx + 3] as f32 * inv).min(255.0) as u8;
         }
     }
 }
