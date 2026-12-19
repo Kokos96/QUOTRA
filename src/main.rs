@@ -2,8 +2,11 @@
 
 mod config;
 mod history;
+mod i18n;
+mod notifications;
 mod providers;
 mod ui;
+mod updater;
 
 #[cfg(windows)]
 fn main() {
@@ -19,15 +22,18 @@ fn main() {
 mod win_app {
     use crate::config::{set_autostart, AppConfig};
     use crate::history::UsageHistory;
+    use crate::notifications::{show_windows_toast, NotificationEngine};
     use crate::providers::{
         antigravity::AntigravityProvider, codex::CodexProvider, AvailabilityStatus, QuotaInfo,
         QuotaProvider,
     };
     use crate::ui::flyout::win::{apply_flyout, prepare_flyout};
     use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView};
+    use crate::ui::quickview::win::{apply_quickview, prepare_quickview};
     use crate::ui::render::Renderer;
     use crate::ui::taskbar::win::{apply_taskbar_pill, prepare_taskbar_pill};
     use crate::ui::taskbar::{PillInteraction, TaskbarAnchor};
+    use crate::updater::{check_latest_release, open_releases_page, UpdateState};
     use std::cell::RefCell;
     use std::sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -44,23 +50,31 @@ mod win_app {
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+        RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_CONTROL,
+        MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
         DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadCursorW, PostMessageW,
-        PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu,
-        TranslateMessage, HMENU, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
-        MSG, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-        WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
+        ShowWindow, TrackPopupMenu, TranslateMessage, HMENU, IDC_ARROW, MF_CHECKED, MF_SEPARATOR,
+        MF_STRING, MF_UNCHECKED, MSG, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN,
+        TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_DESTROY,
+        WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_POWERBROADCAST,
+        WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP,
     };
 
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_APP_DATA_UPDATED: u32 = WM_APP + 1;
+    const WM_APP_UPDATE_CHECKED: u32 = WM_APP + 2;
     const TIMER_SYNC_ID: usize = 1;
     const TIMER_ANIM_ID: usize = 2;
+    const TIMER_HOVER_ID: usize = 3;
+    const TIMER_RESUME_ID: usize = 4;
+    const HOTKEY_ID: i32 = 777;
+    const PBT_APMRESUMESUSPEND: usize = 0x0007;
+    const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 
     const CMD_REFRESH: u32 = 1001;
     const CMD_CYCLE_MODE: u32 = 1002;
@@ -70,22 +84,33 @@ mod win_app {
     struct SharedState {
         quotas: Arc<RwLock<Vec<QuotaInfo>>>,
         history: Arc<RwLock<UsageHistory>>,
+        update_state: Arc<RwLock<UpdateState>>,
         refresh_notify: Arc<Notify>,
         refresh_interval: Arc<AtomicU64>,
         history_enabled: Arc<AtomicBool>,
         refreshing: Arc<AtomicBool>,
         config: AppConfig,
         renderer: Renderer,
+        notif_engine: NotificationEngine,
         pill_hwnd: HWND,
         flyout_hwnd: HWND,
+        quickview_hwnd: HWND,
+        taskbar_created_msg: u32,
         pill_hovered: bool,
         pill_pressed: bool,
+        quickview_open: bool,
         flyout_open: bool,
         view: FlyoutView,
         flyout_hover: Option<FlyoutAction>,
+        flyout_pressed: Option<FlyoutAction>,
         flyout_layout: FlyoutLayout,
         last_anchor: Option<TaskbarAnchor>,
         flyout_opened_at: Option<std::time::Instant>,
+        view_changed_at: Option<std::time::Instant>,
+        view_slide_dir: i32,
+        tween_from: Vec<QuotaInfo>,
+        tween_started_at: Option<std::time::Instant>,
+        backup_note: Option<String>,
         refresh_angle: f32,
         anim_running: bool,
     }
@@ -176,34 +201,75 @@ mod win_app {
             )
             .expect("Failed to create flyout window");
 
+            let qv_cls = wide("QuotraQuickViewClass");
+            let wc_qv = WNDCLASSW {
+                lpfnWndProc: Some(quickview_wnd_proc),
+                hInstance: hinstance.into(),
+                hCursor: cursor,
+                lpszClassName: PCWSTR(qv_cls.as_ptr()),
+                ..Default::default()
+            };
+            RegisterClassW(&wc_qv);
+            let quickview_hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                PCWSTR(qv_cls.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                WS_POPUP,
+                0,
+                0,
+                260,
+                110,
+                None,
+                None,
+                hinstance,
+                None,
+            )
+            .expect("Failed to create quickview window");
+
+            let tb_created_str = wide("TaskbarCreated");
+            let taskbar_created_msg = RegisterWindowMessageW(PCWSTR(tb_created_str.as_ptr()));
+
             let config = AppConfig::load();
             let cached = AppConfig::load_cache();
-            let quotas = Arc::new(RwLock::new(cached));
+            let quotas = Arc::new(RwLock::new(cached.clone()));
             let history = Arc::new(RwLock::new(UsageHistory::load()));
+            let update_state = Arc::new(RwLock::new(UpdateState::Idle));
             let refresh_notify = Arc::new(Notify::new());
             let refresh_interval = Arc::new(AtomicU64::new(config.refresh_interval_secs));
             let history_enabled = Arc::new(AtomicBool::new(config.history_enabled));
             let refreshing = Arc::new(AtomicBool::new(false));
+            let hk_enabled = config.hotkey_enabled;
 
             let state = SharedState {
                 quotas: quotas.clone(),
                 history: history.clone(),
+                update_state,
                 refresh_notify: refresh_notify.clone(),
                 refresh_interval: refresh_interval.clone(),
                 history_enabled: history_enabled.clone(),
                 refreshing: refreshing.clone(),
                 config,
                 renderer: Renderer::new(),
+                notif_engine: NotificationEngine::default(),
                 pill_hwnd,
                 flyout_hwnd,
+                quickview_hwnd,
+                taskbar_created_msg,
                 pill_hovered: false,
                 pill_pressed: false,
+                quickview_open: false,
                 flyout_open: false,
                 view: FlyoutView::Overview,
                 flyout_hover: None,
+                flyout_pressed: None,
                 flyout_layout: FlyoutLayout::default(),
                 last_anchor: None,
                 flyout_opened_at: None,
+                view_changed_at: None,
+                view_slide_dir: 1,
+                tween_from: cached,
+                tween_started_at: None,
+                backup_note: None,
                 refresh_angle: 0.0,
                 anim_running: false,
             };
@@ -211,6 +277,10 @@ mod win_app {
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(state);
             });
+
+            if hk_enabled {
+                let _ = RegisterHotKey(pill_hwnd, HOTKEY_ID, HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0), b'Q' as u32);
+            }
 
             redraw_pill();
             let _ = SetTimer(pill_hwnd, TIMER_SYNC_ID, 1000, None);
@@ -333,13 +403,72 @@ mod win_app {
         }
     }
 
+    fn interpolate_quotas(from: &[QuotaInfo], to: &[QuotaInfo], t: f32) -> Vec<QuotaInfo> {
+        let ease = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        to.iter()
+            .map(|tq| {
+                let mut out = tq.clone();
+                if let Some(fq) = from.iter().find(|p| p.id == tq.id) {
+                    for tw in &mut out.windows {
+                        if let Some(fw) = fq.windows.iter().find(|w| w.id == tw.id) {
+                            tw.remaining_percent =
+                                fw.remaining_percent + (tw.remaining_percent - fw.remaining_percent) * ease;
+                            tw.used_percent = 100.0 - tw.remaining_percent;
+                        }
+                    }
+                }
+                out
+            })
+            .collect()
+    }
+
+    fn show_quickview() {
+        let prepared = APP.with(|cell| {
+            let Ok(mut b) = cell.try_borrow_mut() else { return None };
+            let app = b.as_mut()?;
+            if app.flyout_open || !app.pill_hovered {
+                return None;
+            }
+            let anchor = app.last_anchor?;
+            let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let filtered = app.config.filter_and_order_quotas(&raw);
+            let (pm, x, y) = prepare_quickview(&app.renderer, &filtered, &app.config, &anchor)?;
+            app.quickview_open = true;
+            Some((app.quickview_hwnd, pm, x, y))
+        });
+        if let Some((hwnd, pm, x, y)) = prepared {
+            apply_quickview(hwnd, &pm, x, y, 250);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+
+    fn hide_quickview() {
+        let hwnd = APP.with(|cell| {
+            let Ok(mut b) = cell.try_borrow_mut() else { return None };
+            let app = b.as_mut()?;
+            if app.quickview_open {
+                app.quickview_open = false;
+                return Some(app.quickview_hwnd);
+            }
+            None
+        });
+        if let Some(h) = hwnd {
+            unsafe {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+    }
+
     fn redraw_pill() {
         let prepared = APP.with(|cell| {
             let Ok(mut borrow) = cell.try_borrow_mut() else {
                 return None;
             };
             let app = borrow.as_mut()?;
-            let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let snapshot = app.config.filter_and_order_quotas(&raw);
             let interaction = current_pill_interaction(app);
             let (anchor, pixmap) =
                 prepare_taskbar_pill(&app.renderer, &snapshot, &app.config, interaction)?;
@@ -400,12 +529,26 @@ mod win_app {
                 return None;
             }
             let anchor = app.last_anchor?;
-            let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+            let filtered = app.config.filter_and_order_quotas(&raw);
+            let snapshot = if let Some(ts) = app.tween_started_at {
+                let p = (ts.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+                if p >= 1.0 {
+                    app.tween_started_at = None;
+                    app.tween_from = filtered.clone();
+                    filtered
+                } else {
+                    interpolate_quotas(&app.tween_from, &filtered, p)
+                }
+            } else {
+                filtered
+            };
             let hist_snap = app.history.read().map(|h| h.clone()).unwrap_or_default();
+            let upd_snap = app.update_state.read().map(|u| u.clone()).unwrap_or(UpdateState::Idle);
             let is_ref = app.refreshing.load(Ordering::Relaxed);
 
             // Smooth 180ms ease-out-cubic open slide + fade
-            let (alpha, slide_y) = if let Some(t0) = app.flyout_opened_at {
+            let (mut alpha, slide_y) = if let Some(t0) = app.flyout_opened_at {
                 let p = (t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
                 let ease = 1.0 - (1.0 - p).powi(3);
                 if p >= 1.0 {
@@ -418,6 +561,19 @@ mod win_app {
                 (255u8, 0i32)
             };
 
+            // Smooth 150ms horizontal screen transition slide + fade
+            let slide_x = if let Some(tv) = app.view_changed_at {
+                let p = (tv.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
+                let ease = 1.0 - (1.0 - p).powi(3);
+                if p >= 1.0 {
+                    app.view_changed_at = None;
+                }
+                alpha = alpha.min(((0.45 + 0.55 * ease) * 255.0).round() as u8);
+                ((1.0 - ease) * 14.0 * anchor.dpi_scale * app.view_slide_dir as f32).round() as i32
+            } else {
+                0
+            };
+
             let (pm_pos, layout) = prepare_flyout(
                 &app.renderer,
                 &snapshot,
@@ -427,7 +583,11 @@ mod win_app {
                 &app.view,
                 is_ref,
                 app.flyout_hover.as_ref(),
+                app.flyout_pressed.as_ref(),
+                &upd_snap,
+                app.backup_note.as_deref(),
                 app.refresh_angle,
+                slide_x,
                 slide_y,
             );
             app.flyout_layout = layout;
@@ -440,6 +600,7 @@ mod win_app {
     }
 
     fn toggle_flyout() {
+        hide_quickview();
         let (should_show, flyout_hwnd) = APP.with(|cell| {
             let Ok(mut borrow) = cell.try_borrow_mut() else {
                 return (false, None);
@@ -450,10 +611,23 @@ mod win_app {
             app.flyout_open = !app.flyout_open;
             if app.flyout_open {
                 app.flyout_opened_at = Some(std::time::Instant::now());
+                // Subtle bar grow animation from 75% of current values on open!
+                let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+                let mut zeroed = app.config.filter_and_order_quotas(&raw);
+                for q in &mut zeroed {
+                    for w in &mut q.windows {
+                        w.remaining_percent *= 0.65;
+                    }
+                }
+                app.tween_from = zeroed;
+                app.tween_started_at = Some(std::time::Instant::now());
             } else {
                 app.flyout_opened_at = None;
+                app.view_changed_at = None;
+                app.tween_started_at = None;
                 app.view = FlyoutView::Overview;
                 app.flyout_hover = None;
+                app.flyout_pressed = None;
             }
             (app.flyout_open, Some(app.flyout_hwnd))
         });
@@ -595,34 +769,51 @@ mod win_app {
             }
             FlyoutAction::ToggleSettings => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.view = if app.view == FlyoutView::Settings {
-                            FlyoutView::Overview
-                        } else {
-                            FlyoutView::Settings
-                        };
-                        app.flyout_hover = None;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            let to_overview = app.view == FlyoutView::Settings;
+                            app.view = if to_overview {
+                                FlyoutView::Overview
+                            } else {
+                                FlyoutView::Settings
+                            };
+                            app.view_slide_dir = if to_overview { -1 } else { 1 };
+                            app.view_changed_at = Some(std::time::Instant::now());
+                            app.flyout_hover = None;
+                            app.backup_note = None;
+                        }
                     }
                 });
                 redraw_flyout();
+                ensure_anim_timer();
             }
             FlyoutAction::BackToOverview => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.view = FlyoutView::Overview;
-                        app.flyout_hover = None;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.view = FlyoutView::Overview;
+                            app.view_slide_dir = -1;
+                            app.view_changed_at = Some(std::time::Instant::now());
+                            app.flyout_hover = None;
+                        }
                     }
                 });
                 redraw_flyout();
+                ensure_anim_timer();
             }
             FlyoutAction::OpenProvider(pid) => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.view = FlyoutView::ProviderDetail(pid);
-                        app.flyout_hover = None;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.view = FlyoutView::ProviderDetail(pid);
+                            app.view_slide_dir = 1;
+                            app.view_changed_at = Some(std::time::Instant::now());
+                            app.flyout_hover = None;
+                        }
                     }
                 });
                 redraw_flyout();
+                ensure_anim_timer();
             }
             FlyoutAction::ToggleAutostart => {
                 APP.with(|cell| {
@@ -744,9 +935,139 @@ mod win_app {
             }
             FlyoutAction::ClearHistory => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        if let Ok(mut h) = app.history.write() {
-                            h.clear();
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            if let Ok(mut h) = app.history.write() {
+                                h.clear();
+                            }
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::CycleLanguage => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.language = app.config.language.next();
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleNotifications => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.notifications_enabled = !app.config.notifications_enabled;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleHotkey => {
+                let reg_info = APP.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else { return None };
+                    let app = b.as_mut()?;
+                    app.config.hotkey_enabled = !app.config.hotkey_enabled;
+                    app.config.save();
+                    Some((app.pill_hwnd, app.config.hotkey_enabled))
+                });
+                if let Some((hwnd, enabled)) = reg_info {
+                    unsafe {
+                        if enabled {
+                            let _ = RegisterHotKey(hwnd, HOTKEY_ID, HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0), b'Q' as u32);
+                        } else {
+                            let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                        }
+                    }
+                }
+                redraw_flyout();
+            }
+            FlyoutAction::SwapProviders => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.swap_providers = !app.config.swap_providers;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleProvider(pid) => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            match pid.as_str() {
+                                "codex" => app.config.show_codex = !app.config.show_codex,
+                                "antigravity" => app.config.show_antigravity = !app.config.show_antigravity,
+                                _ => {}
+                            }
+                            if !app.config.show_codex && !app.config.show_antigravity {
+                                app.config.show_codex = true;
+                            }
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::CheckUpdates => {
+                let info = APP.with(|cell| {
+                    let Ok(b) = cell.try_borrow() else { return None };
+                    let app = b.as_ref()?;
+                    let cur = app.update_state.read().map(|u| u.clone()).unwrap_or(UpdateState::Idle);
+                    Some((app.pill_hwnd.0 as isize, app.update_state.clone(), cur))
+                });
+                if let Some((hwnd_raw, upd_arc, cur)) = info {
+                    if matches!(cur, UpdateState::Available(_)) {
+                        open_releases_page();
+                    } else if cur != UpdateState::Checking {
+                        if let Ok(mut g) = upd_arc.write() {
+                            *g = UpdateState::Checking;
+                        }
+                        redraw_flyout();
+                        std::thread::spawn(move || {
+                            let rt = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build();
+                            let state = if let Ok(r) = rt {
+                                r.block_on(check_latest_release())
+                            } else {
+                                UpdateState::Failed
+                            };
+                            if let Ok(mut g) = upd_arc.write() {
+                                *g = state;
+                            }
+                            unsafe {
+                                let _ = PostMessageW(
+                                    HWND(hwnd_raw as *mut std::ffi::c_void),
+                                    WM_APP_UPDATE_CHECKED,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        });
+                    }
+                }
+            }
+            FlyoutAction::ExportBackup => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            if app.config.export_backup().is_some() {
+                                app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
+                                    "Бекап збережено у Downloads".into()
+                                } else {
+                                    "Backup saved to Downloads".into()
+                                });
+                            }
                         }
                     }
                 });
@@ -788,10 +1109,33 @@ mod win_app {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        let tb_created = APP.with(|c| {
+            c.try_borrow()
+                .ok()
+                .and_then(|b| b.as_ref().map(|a| a.taskbar_created_msg))
+                .unwrap_or(0)
+        });
+        if tb_created != 0 && msg == tb_created {
+            redraw_pill();
+            return LRESULT(0);
+        }
+
         match msg {
+            WM_HOTKEY => {
+                if wparam.0 as i32 == HOTKEY_ID {
+                    toggle_flyout();
+                }
+                LRESULT(0)
+            }
+            WM_POWERBROADCAST => {
+                if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
+                    let _ = SetTimer(hwnd, TIMER_RESUME_ID, 3000, None);
+                }
+                LRESULT(1)
+            }
             WM_MOUSEMOVE => {
                 let needs_redraw = APP.with(|cell| {
-                    let mut b = cell.borrow_mut();
+                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
                     if let Some(app) = b.as_mut() {
                         if !app.pill_hovered {
                             app.pill_hovered = true;
@@ -808,24 +1152,33 @@ mod win_app {
                         dwHoverTime: 0,
                     };
                     let _ = TrackMouseEvent(&mut tme);
+                    let _ = SetTimer(hwnd, TIMER_HOVER_ID, 320, None);
                     redraw_pill();
                 }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
+                let _ = KillTimer(hwnd, TIMER_HOVER_ID);
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.pill_hovered = false;
-                        app.pill_pressed = false;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.pill_hovered = false;
+                            app.pill_pressed = false;
+                        }
                     }
                 });
+                hide_quickview();
                 redraw_pill();
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                let _ = KillTimer(hwnd, TIMER_HOVER_ID);
+                hide_quickview();
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.pill_pressed = true;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.pill_pressed = true;
+                        }
                     }
                 });
                 redraw_pill();
@@ -833,34 +1186,65 @@ mod win_app {
             }
             WM_LBUTTONUP => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.pill_pressed = false;
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.pill_pressed = false;
+                        }
                     }
                 });
                 toggle_flyout();
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
+                hide_quickview();
                 hide_flyout(true);
                 show_context_menu(hwnd);
                 LRESULT(0)
             }
+            WM_APP_UPDATE_CHECKED => {
+                redraw_flyout();
+                LRESULT(0)
+            }
             WM_APP_DATA_UPDATED => {
+                let (toasts, need_anim) = APP.with(|c| {
+                    let Ok(mut b) = c.try_borrow_mut() else {
+                        return (Vec::new(), false);
+                    };
+                    let Some(app) = b.as_mut() else {
+                        return (Vec::new(), false);
+                    };
+                    let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
+                    let is_ref = app.refreshing.load(Ordering::Relaxed);
+                    let mut toasts = Vec::new();
+                    if !is_ref && !raw.is_empty() {
+                        toasts = app.notif_engine.evaluate(&raw, app.config.notifications_enabled, app.config.language);
+                        if app.flyout_open {
+                            app.tween_started_at = Some(std::time::Instant::now());
+                        } else {
+                            app.tween_from = app.config.filter_and_order_quotas(&raw);
+                        }
+                    }
+                    let need = app.flyout_open && (is_ref || app.tween_started_at.is_some());
+                    (toasts, need)
+                });
+                for toast in &toasts {
+                    show_windows_toast(hwnd, toast);
+                }
                 redraw_pill();
                 redraw_flyout();
-                let is_ref = APP.with(|c| {
-                    c.try_borrow()
-                        .ok()
-                        .and_then(|b| b.as_ref().map(|a| a.refreshing.load(Ordering::Relaxed) && a.flyout_open))
-                        .unwrap_or(false)
-                });
-                if is_ref {
+                if need_anim {
                     ensure_anim_timer();
                 }
                 LRESULT(0)
             }
             WM_TIMER => {
-                if wparam.0 == TIMER_ANIM_ID {
+                if wparam.0 == TIMER_HOVER_ID {
+                    let _ = KillTimer(hwnd, TIMER_HOVER_ID);
+                    show_quickview();
+                } else if wparam.0 == TIMER_RESUME_ID {
+                    let _ = KillTimer(hwnd, TIMER_RESUME_ID);
+                    trigger_refresh();
+                } else if wparam.0 == TIMER_ANIM_ID {
                     let keep_going = APP.with(|c| {
                         let Ok(mut b) = c.try_borrow_mut() else {
                             return false;
@@ -868,6 +1252,8 @@ mod win_app {
                         let Some(app) = b.as_mut() else { return false };
                         if !app.flyout_open {
                             app.flyout_opened_at = None;
+                            app.view_changed_at = None;
+                            app.tween_started_at = None;
                             return false;
                         }
                         let is_ref = app.refreshing.load(Ordering::Relaxed);
@@ -876,7 +1262,10 @@ mod win_app {
                         } else {
                             app.refresh_angle = 0.0;
                         }
-                        app.flyout_opened_at.is_some() || is_ref
+                        app.flyout_opened_at.is_some()
+                            || app.view_changed_at.is_some()
+                            || app.tween_started_at.is_some()
+                            || is_ref
                     });
                     redraw_flyout();
                     if !keep_going {
@@ -897,11 +1286,21 @@ mod win_app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
+    }
+
+    unsafe extern "system" fn quickview_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
     unsafe extern "system" fn flyout_wnd_proc(
@@ -967,13 +1366,35 @@ mod win_app {
             }
             WM_LBUTTONDOWN => {
                 let (px, py) = cursor_xy(lparam);
+                let changed = APP.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+                    let Some(app) = b.as_mut() else { return false };
+                    let hit = app.flyout_layout.hit_test(px, py);
+                    app.flyout_pressed = hit;
+                    app.flyout_pressed.is_some()
+                });
+                if changed {
+                    redraw_flyout();
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let (px, py) = cursor_xy(lparam);
                 let action = APP.with(|cell| {
-                    cell.borrow()
-                        .as_ref()
-                        .and_then(|app| app.flyout_layout.hit_test(px, py))
+                    let Ok(mut b) = cell.try_borrow_mut() else { return None };
+                    let app = b.as_mut()?;
+                    let pressed = app.flyout_pressed.take();
+                    let hit = app.flyout_layout.hit_test(px, py);
+                    if pressed.is_some() && pressed == hit {
+                        hit
+                    } else {
+                        None
+                    }
                 });
                 if let Some(act) = action {
                     handle_flyout_action(act);
+                } else {
+                    redraw_flyout();
                 }
                 LRESULT(0)
             }
@@ -1115,6 +1536,15 @@ mod qa_render_tests {
             let pm = pm.expect("styled overview pixmap");
             assert!(layout.width > 300 && layout.height > 150);
             pm.save_png(out_dir.join(file)).expect("save styled png");
+        }
+
+        // Quick View hover card QA snapshot
+        {
+            let pal = ThemePalette::resolve_preset(crate::ui::theme::ThemeMode::Dark, crate::ui::theme::StylePreset::Fluent);
+            let qv = crate::ui::quickview::render_quickview_pixmap(&renderer, &quotas_dual, &cfg, &pal, 1.5)
+                .expect("quickview pixmap");
+            qv.save_png(out_dir.join("quickview_dark.png"))
+                .expect("save quickview png");
         }
 
         // Style Picker hovering Terminal (verifies live real-layout preview!)
