@@ -49,6 +49,22 @@ impl Default for StylePreset {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutKind {
+    Fluent,
+    Pure,
+    DualTrack,
+    Orbit,
+    Instrument,
+    Swiss,
+    Monolith,
+    Terminal,
+    Bento,
+    Signal,
+    Dot,
+    Horizon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarKind {
     Standard,
     Hairline,
@@ -123,6 +139,23 @@ impl StylePreset {
             Self::Dot | Self::Bento | Self::Horizon => 14.0,
             Self::Orbit | Self::Ambient => 16.0,
             Self::Liquid | Self::Island | Self::Capsule | Self::QuotraX => 18.0,
+        }
+    }
+
+    pub fn layout_kind(&self) -> LayoutKind {
+        match self {
+            Self::Pure | Self::Paper => LayoutKind::Pure,
+            Self::Signature | Self::QuotraOne => LayoutKind::DualTrack,
+            Self::Orbit | Self::QuotraX => LayoutKind::Orbit,
+            Self::Instrument => LayoutKind::Instrument,
+            Self::Swiss => LayoutKind::Swiss,
+            Self::Monolith => LayoutKind::Monolith,
+            Self::Terminal | Self::Hud => LayoutKind::Terminal,
+            Self::Bento | Self::QuotraPro | Self::Modular => LayoutKind::Bento,
+            Self::Signal => LayoutKind::Signal,
+            Self::Dot => LayoutKind::Dot,
+            Self::Horizon => LayoutKind::Horizon,
+            Self::Fluent | Self::Liquid | Self::Graphite | Self::Island | Self::Capsule | Self::Ambient => LayoutKind::Fluent,
         }
     }
 
@@ -315,12 +348,17 @@ impl ThemePalette {
                 }
             }
             StylePreset::Island => {
-                p.bg = Color::from_rgba8(0x0B, 0x0C, 0x0E, 254);
-                p.surface = Color::from_rgba8(0x17, 0x19, 0x1D, 255);
-                p.border = Color::from_rgba8(0x2E, 0x32, 0x3A, 255);
-                p.text_primary = Color::from_rgba8(0xFF, 0xFF, 0xFF, 255);
-                p.text_secondary = Color::from_rgba8(0xA6, 0xAC, 0xB8, 255);
-                p.success = Color::from_rgba8(0x4A, 0xDE, 0x80, 255);
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x0B, 0x0C, 0x0E, 254);
+                    p.surface = Color::from_rgba8(0x17, 0x19, 0x1D, 255);
+                    p.border = Color::from_rgba8(0x2E, 0x32, 0x3A, 255);
+                    p.success = Color::from_rgba8(0x4A, 0xDE, 0x80, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xEE, 0xF0, 0xF4, 254);
+                    p.surface = Color::from_rgba8(0xFF, 0xFF, 0xFF, 255);
+                    p.border = Color::from_rgba8(0xCF, 0xD5, 0xE0, 255);
+                    p.success = Color::from_rgba8(0x16, 0x80, 0x43, 255);
+                }
             }
             StylePreset::Dot => {
                 if !is_light {
@@ -353,6 +391,10 @@ impl ThemePalette {
                     p.surface = Color::from_rgba8(0x1B, 0x1F, 0x29, 255);
                     p.border = Color::from_rgba8(0x2B, 0x31, 0x42, 255);
                     p.success = Color::from_rgba8(0x7C, 0xA7, 0xFF, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF3, 0xF5, 0xFA, 252);
+                    p.border = Color::from_rgba8(0xD0, 0xD7, 0xE8, 255);
+                    p.success = Color::from_rgba8(0x3B, 0x5B, 0xDB, 255);
                 }
             }
             StylePreset::Swiss | StylePreset::Monolith => {
@@ -377,6 +419,13 @@ impl ThemePalette {
                     p.success = Color::from_rgba8(0x3F, 0xB9, 0x50, 255);
                     p.warning = Color::from_rgba8(0xD2, 0x99, 0x22, 255);
                     p.critical = Color::from_rgba8(0xF8, 0x51, 0x49, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF6, 0xF8, 0xFA, 254);
+                    p.surface = Color::from_rgba8(0xFF, 0xFF, 0xFF, 255);
+                    p.border = Color::from_rgba8(0xD0, 0xD7, 0xDE, 255);
+                    p.success = Color::from_rgba8(0x1A, 0x7F, 0x37, 255);
+                    p.warning = Color::from_rgba8(0x9A, 0x67, 0x00, 255);
+                    p.critical = Color::from_rgba8(0xCF, 0x22, 0x2E, 255);
                 }
             }
             StylePreset::Hud => {
@@ -387,23 +436,40 @@ impl ThemePalette {
                     p.success = Color::from_rgba8(0x29, 0xD3, 0xE6, 255);
                     p.warning = Color::from_rgba8(0xF2, 0xB8, 0x4B, 255);
                     p.critical = Color::from_rgba8(0xFF, 0x5E, 0x6C, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF1, 0xF6, 0xF9, 252);
+                    p.border = Color::from_rgba8(0xC2, 0xD6, 0xE2, 255);
+                    p.success = Color::from_rgba8(0x0B, 0x72, 0x85, 255);
                 }
             }
             StylePreset::Paper => {
-                p.is_dark = false;
-                p.bg = Color::from_rgba8(0xF6, 0xF2, 0xEA, 254);
-                p.surface = Color::from_rgba8(0xFF, 0xFD, 0xF9, 255);
-                p.hover = Color::from_rgba8(0xEC, 0xE5, 0xD8, 255);
-                p.border = Color::from_rgba8(0xDF, 0xD7, 0xC8, 255);
-                p.border_subtle = Color::from_rgba8(0xE8, 0xE0, 0xD2, 255);
-                p.text_primary = Color::from_rgba8(0x23, 0x1F, 0x1B, 255);
-                p.text_secondary = Color::from_rgba8(0x5E, 0x56, 0x4C, 255);
-                p.text_muted = Color::from_rgba8(0x87, 0x7E, 0x71, 255);
-                p.success = Color::from_rgba8(0x2F, 0x6F, 0x4E, 255);
-                p.warning = Color::from_rgba8(0xB8, 0x56, 0x2C, 255);
-                p.critical = Color::from_rgba8(0xB3, 0x3A, 0x32, 255);
-                p.track_bg = Color::from_rgba8(0xE6, 0xDF, 0xD2, 255);
-                p.badge_bg = Color::from_rgba8(0xEE, 0xE8, 0xDC, 255);
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x1D, 0x1B, 0x18, 254);
+                    p.surface = Color::from_rgba8(0x26, 0x23, 0x1F, 255);
+                    p.hover = Color::from_rgba8(0x31, 0x2D, 0x28, 255);
+                    p.border = Color::from_rgba8(0x3F, 0x3A, 0x33, 255);
+                    p.border_subtle = Color::from_rgba8(0x34, 0x30, 0x2A, 255);
+                    p.text_primary = Color::from_rgba8(0xF4, 0xEF, 0xE6, 255);
+                    p.text_secondary = Color::from_rgba8(0xBF, 0xB6, 0xA8, 255);
+                    p.text_muted = Color::from_rgba8(0x96, 0x8D, 0x80, 255);
+                    p.success = Color::from_rgba8(0x7F, 0xB3, 0x88, 255);
+                    p.warning = Color::from_rgba8(0xDB, 0xA8, 0x58, 255);
+                    p.critical = Color::from_rgba8(0xD9, 0x6B, 0x62, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF6, 0xF2, 0xEA, 254);
+                    p.surface = Color::from_rgba8(0xFF, 0xFD, 0xF9, 255);
+                    p.hover = Color::from_rgba8(0xEC, 0xE5, 0xD8, 255);
+                    p.border = Color::from_rgba8(0xDF, 0xD7, 0xC8, 255);
+                    p.border_subtle = Color::from_rgba8(0xE8, 0xE0, 0xD2, 255);
+                    p.text_primary = Color::from_rgba8(0x23, 0x1F, 0x1B, 255);
+                    p.text_secondary = Color::from_rgba8(0x5E, 0x56, 0x4C, 255);
+                    p.text_muted = Color::from_rgba8(0x78, 0x70, 0x64, 255);
+                    p.success = Color::from_rgba8(0x2F, 0x6F, 0x4E, 255);
+                    p.warning = Color::from_rgba8(0xB8, 0x56, 0x2C, 255);
+                    p.critical = Color::from_rgba8(0xB3, 0x3A, 0x32, 255);
+                    p.track_bg = Color::from_rgba8(0xE6, 0xDF, 0xD2, 255);
+                    p.badge_bg = Color::from_rgba8(0xEE, 0xE8, 0xDC, 255);
+                }
             }
             StylePreset::Signal | StylePreset::QuotraPro => {
                 if !is_light {
@@ -411,6 +477,10 @@ impl ThemePalette {
                     p.surface = Color::from_rgba8(0x16, 0x1C, 0x22, 255);
                     p.border = Color::from_rgba8(0x24, 0x2F, 0x3A, 255);
                     p.success = Color::from_rgba8(0x4C, 0xD4, 0xB0, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF2, 0xF7, 0xF6, 252);
+                    p.border = Color::from_rgba8(0xCB, 0xDC, 0xD9, 255);
+                    p.success = Color::from_rgba8(0x0F, 0x76, 0x6E, 255);
                 }
             }
             StylePreset::Pure => {
