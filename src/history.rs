@@ -97,6 +97,50 @@ impl UsageHistory {
             })
             .collect()
     }
+
+    /// Estimates burn rate (%/hr) and approximate minutes until 0% remaining.
+    /// Uses only post-reset monotonic usage samples (at least 3 samples over >= 5 minutes).
+    pub fn estimate_exhaustion(
+        &self,
+        provider_id: &str,
+        window_id: &str,
+        current_pct: f32,
+    ) -> Option<(f32, i64)> {
+        if current_pct <= 0.5 {
+            return None;
+        }
+        let recent = self.recent_for_window(provider_id, window_id, 5);
+        if recent.len() < 3 {
+            return None;
+        }
+        // Find the start of the current post-reset segment (ignore earlier resets where pct jumped up > 15%)
+        let mut start_idx = 0usize;
+        for i in 1..recent.len() {
+            if recent[i].remaining_percent - recent[i - 1].remaining_percent > 15.0 {
+                start_idx = i;
+            }
+        }
+        let seg = &recent[start_idx..];
+        if seg.len() < 3 {
+            return None;
+        }
+        let first = seg.first()?;
+        let last = seg.last()?;
+        let dt_mins = (last.recorded_at - first.recorded_at).num_seconds() as f32 / 60.0;
+        if dt_mins < 5.0 {
+            return None;
+        }
+        let drop_pct = first.remaining_percent - last.remaining_percent;
+        if drop_pct < 1.5 {
+            return None;
+        }
+        let rate_per_hr = (drop_pct / dt_mins) * 60.0;
+        if rate_per_hr <= 0.2 {
+            return None;
+        }
+        let eta_mins = ((current_pct / rate_per_hr) * 60.0).round() as i64;
+        Some((rate_per_hr, eta_mins.clamp(1, 720)))
+    }
 }
 
 #[cfg(test)]
