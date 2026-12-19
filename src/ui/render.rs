@@ -53,13 +53,13 @@ impl IconStyle {
     pub fn from_preset(preset: crate::ui::theme::StylePreset) -> Self {
         use crate::ui::theme::StylePreset;
         match preset {
-            StylePreset::Fluent => Self::Fluent,
-            StylePreset::Signature => Self::Signature,
-            StylePreset::Graphite => Self::Graphite,
-            StylePreset::Pro => Self::Pro,
-            StylePreset::Orbit => Self::Orbit,
+            StylePreset::Fluent | StylePreset::QuotraOne | StylePreset::Island | StylePreset::Capsule => Self::Fluent,
+            StylePreset::Signature | StylePreset::Paper | StylePreset::Ambient => Self::Signature,
+            StylePreset::Graphite | StylePreset::Bento | StylePreset::Modular => Self::Graphite,
+            StylePreset::QuotraPro | StylePreset::Signal | StylePreset::Instrument => Self::Pro,
+            StylePreset::Orbit | StylePreset::Liquid | StylePreset::Horizon | StylePreset::QuotraX => Self::Orbit,
             StylePreset::Dot => Self::Dot,
-            StylePreset::Terminal => Self::Terminal,
+            StylePreset::Terminal | StylePreset::Hud | StylePreset::Swiss | StylePreset::Monolith => Self::Terminal,
             StylePreset::Pure => Self::Pure,
         }
     }

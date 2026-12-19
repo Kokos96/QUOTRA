@@ -16,14 +16,30 @@ impl Default for ThemeMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StylePreset {
-    Fluent,
-    Signature,
-    Graphite,
-    Pro,
-    Orbit,
-    Dot,
-    Terminal,
     Pure,
+    Fluent,
+    Liquid,
+    Graphite,
+    Island,
+    Dot,
+    Instrument,
+    Orbit,
+    Swiss,
+    Terminal,
+    Hud,
+    Paper,
+    Bento,
+    Signal,
+    Monolith,
+    Capsule,
+    Ambient,
+    Modular,
+    Horizon,
+    Signature,
+    QuotraOne,
+    #[serde(alias = "Pro")]
+    QuotraPro,
+    QuotraX,
 }
 
 impl Default for StylePreset {
@@ -32,31 +48,98 @@ impl Default for StylePreset {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarKind {
+    Standard,
+    Hairline,
+    DualTrack,
+    DotMatrix,
+    Segmented,
+    SharpBlock,
+}
+
 impl StylePreset {
+    pub const ALL: [StylePreset; 23] = [
+        Self::Pure,
+        Self::Fluent,
+        Self::Liquid,
+        Self::Graphite,
+        Self::Island,
+        Self::Dot,
+        Self::Instrument,
+        Self::Orbit,
+        Self::Swiss,
+        Self::Terminal,
+        Self::Hud,
+        Self::Paper,
+        Self::Bento,
+        Self::Signal,
+        Self::Monolith,
+        Self::Capsule,
+        Self::Ambient,
+        Self::Modular,
+        Self::Horizon,
+        Self::Signature,
+        Self::QuotraOne,
+        Self::QuotraPro,
+        Self::QuotraX,
+    ];
+
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Fluent => "Fluent (Win11)",
-            Self::Signature => "QUOTRA Signature",
-            Self::Graphite => "Graphite",
-            Self::Pro => "QUOTRA Pro",
-            Self::Orbit => "Orbit Rings",
-            Self::Dot => "Dot Matrix",
-            Self::Terminal => "Terminal",
-            Self::Pure => "Pure",
+            Self::Pure => "01 Pure",
+            Self::Fluent => "02 Fluent",
+            Self::Liquid => "03 Liquid",
+            Self::Graphite => "04 Graphite",
+            Self::Island => "05 Island",
+            Self::Dot => "06 Dot",
+            Self::Instrument => "07 Instrument",
+            Self::Orbit => "08 Orbit",
+            Self::Swiss => "09 Swiss",
+            Self::Terminal => "10 Terminal",
+            Self::Hud => "11 HUD",
+            Self::Paper => "12 Paper",
+            Self::Bento => "13 Bento",
+            Self::Signal => "14 Signal",
+            Self::Monolith => "15 Monolith",
+            Self::Capsule => "16 Capsule",
+            Self::Ambient => "17 Ambient",
+            Self::Modular => "18 Modular",
+            Self::Horizon => "19 Horizon",
+            Self::Signature => "20 Signature",
+            Self::QuotraOne => "21 QUOTRA ONE",
+            Self::QuotraPro => "22 QUOTRA PRO",
+            Self::QuotraX => "23 QUOTRA X",
+        }
+    }
+
+    pub fn panel_radius(&self) -> f32 {
+        match self {
+            Self::Swiss => 2.0,
+            Self::Terminal | Self::Hud | Self::Monolith => 4.0,
+            Self::Instrument | Self::Paper => 8.0,
+            Self::Pure | Self::Graphite | Self::Modular | Self::Signature | Self::QuotraPro => 10.0,
+            Self::Fluent | Self::Signal | Self::QuotraOne => 12.0,
+            Self::Dot | Self::Bento | Self::Horizon => 14.0,
+            Self::Orbit | Self::Ambient => 16.0,
+            Self::Liquid | Self::Island | Self::Capsule | Self::QuotraX => 18.0,
+        }
+    }
+
+    pub fn bar_kind(&self) -> BarKind {
+        match self {
+            Self::Pure => BarKind::Hairline,
+            Self::Dot => BarKind::DotMatrix,
+            Self::Terminal | Self::Hud | Self::Instrument => BarKind::Segmented,
+            Self::Swiss | Self::Monolith => BarKind::SharpBlock,
+            Self::Signature | Self::QuotraOne | Self::QuotraPro => BarKind::DualTrack,
+            _ => BarKind::Standard,
         }
     }
 
     pub fn next(&self) -> Self {
-        match self {
-            Self::Fluent => Self::Signature,
-            Self::Signature => Self::Graphite,
-            Self::Graphite => Self::Pro,
-            Self::Pro => Self::Orbit,
-            Self::Orbit => Self::Dot,
-            Self::Dot => Self::Terminal,
-            Self::Terminal => Self::Pure,
-            Self::Pure => Self::Fluent,
-        }
+        let idx = Self::ALL.iter().position(|x| x == self).unwrap_or(1);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
     }
 }
 
@@ -190,7 +273,7 @@ impl ThemePalette {
         };
         let mut p = if is_light { Self::light() } else { Self::dark() };
         match preset {
-            StylePreset::Fluent => {
+            StylePreset::Fluent | StylePreset::QuotraOne => {
                 if !is_light {
                     p.bg = Color::from_rgba8(0x20, 0x20, 0x22, 246);
                     p.surface = Color::from_rgba8(0x2B, 0x2B, 0x2E, 255);
@@ -210,8 +293,20 @@ impl ThemePalette {
                     p.critical = Color::from_rgba8(0xC4, 0x2B, 0x1C, 255);
                 }
             }
-            StylePreset::Signature => {}
-            StylePreset::Graphite => {
+            StylePreset::Liquid | StylePreset::QuotraX => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x14, 0x18, 0x1F, 228);
+                    p.surface = Color::from_rgba8(0x22, 0x29, 0x35, 240);
+                    p.border = Color::from_rgba8(0x52, 0x62, 0x7A, 220);
+                    p.success = Color::from_rgba8(0x5E, 0xEA, 0xD4, 255);
+                    p.warning = Color::from_rgba8(0xFC, 0xD3, 0x4D, 255);
+                    p.critical = Color::from_rgba8(0xFD, 0xA4, 0xAF, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF6, 0xFA, 0xFF, 240);
+                    p.success = Color::from_rgba8(0x0D, 0x94, 0x88, 255);
+                }
+            }
+            StylePreset::Graphite | StylePreset::Bento | StylePreset::Modular => {
                 if !is_light {
                     p.bg = Color::from_rgba8(0x15, 0x16, 0x19, 252);
                     p.surface = Color::from_rgba8(0x1C, 0x1E, 0x22, 255);
@@ -219,19 +314,13 @@ impl ThemePalette {
                     p.border_subtle = Color::from_rgba8(0x24, 0x27, 0x2D, 255);
                 }
             }
-            StylePreset::Pro => {
-                if !is_light {
-                    p.bg = Color::from_rgba8(0x13, 0x15, 0x18, 252);
-                    p.surface = Color::from_rgba8(0x1B, 0x1E, 0x23, 255);
-                    p.border = Color::from_rgba8(0x2B, 0x30, 0x38, 255);
-                }
-            }
-            StylePreset::Orbit => {
-                if !is_light {
-                    p.bg = Color::from_rgba8(0x13, 0x15, 0x1A, 252);
-                    p.surface = Color::from_rgba8(0x1B, 0x1E, 0x26, 255);
-                    p.border = Color::from_rgba8(0x2A, 0x2F, 0x3B, 255);
-                }
+            StylePreset::Island => {
+                p.bg = Color::from_rgba8(0x0B, 0x0C, 0x0E, 254);
+                p.surface = Color::from_rgba8(0x17, 0x19, 0x1D, 255);
+                p.border = Color::from_rgba8(0x2E, 0x32, 0x3A, 255);
+                p.text_primary = Color::from_rgba8(0xFF, 0xFF, 0xFF, 255);
+                p.text_secondary = Color::from_rgba8(0xA6, 0xAC, 0xB8, 255);
+                p.success = Color::from_rgba8(0x4A, 0xDE, 0x80, 255);
             }
             StylePreset::Dot => {
                 if !is_light {
@@ -245,6 +334,41 @@ impl ThemePalette {
                     p.critical = Color::from_rgba8(0xD7, 0x19, 0x21, 255);
                 }
             }
+            StylePreset::Instrument => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x1D, 0x1E, 0x20, 254);
+                    p.surface = Color::from_rgba8(0x26, 0x28, 0x2B, 255);
+                    p.border = Color::from_rgba8(0x3A, 0x3D, 0x42, 255);
+                    p.success = Color::from_rgba8(0xFF, 0x6B, 0x2B, 255);
+                    p.warning = Color::from_rgba8(0xF2, 0xB8, 0x4B, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xE8, 0xE6, 0xE1, 254);
+                    p.surface = Color::from_rgba8(0xF4, 0xF2, 0xED, 255);
+                    p.success = Color::from_rgba8(0xE8, 0x53, 0x14, 255);
+                }
+            }
+            StylePreset::Orbit | StylePreset::Horizon => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x12, 0x15, 0x1C, 252);
+                    p.surface = Color::from_rgba8(0x1B, 0x1F, 0x29, 255);
+                    p.border = Color::from_rgba8(0x2B, 0x31, 0x42, 255);
+                    p.success = Color::from_rgba8(0x7C, 0xA7, 0xFF, 255);
+                }
+            }
+            StylePreset::Swiss | StylePreset::Monolith => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x0B, 0x0B, 0x0B, 255);
+                    p.surface = Color::from_rgba8(0x14, 0x14, 0x14, 255);
+                    p.border = Color::from_rgba8(0x33, 0x33, 0x33, 255);
+                    p.success = Color::from_rgba8(0xFA, 0xFA, 0xFA, 255);
+                    p.critical = Color::from_rgba8(0xE5, 0x39, 0x35, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xF7, 0xF7, 0xF5, 255);
+                    p.border = Color::from_rgba8(0x1A, 0x1A, 0x1A, 255);
+                    p.success = Color::from_rgba8(0x11, 0x11, 0x11, 255);
+                    p.critical = Color::from_rgba8(0xD3, 0x2F, 0x2F, 255);
+                }
+            }
             StylePreset::Terminal => {
                 if !is_light {
                     p.bg = Color::from_rgba8(0x0C, 0x0F, 0x12, 254);
@@ -253,6 +377,40 @@ impl ThemePalette {
                     p.success = Color::from_rgba8(0x3F, 0xB9, 0x50, 255);
                     p.warning = Color::from_rgba8(0xD2, 0x99, 0x22, 255);
                     p.critical = Color::from_rgba8(0xF8, 0x51, 0x49, 255);
+                }
+            }
+            StylePreset::Hud => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x0D, 0x12, 0x17, 252);
+                    p.surface = Color::from_rgba8(0x13, 0x1B, 0x23, 255);
+                    p.border = Color::from_rgba8(0x22, 0x36, 0x45, 255);
+                    p.success = Color::from_rgba8(0x29, 0xD3, 0xE6, 255);
+                    p.warning = Color::from_rgba8(0xF2, 0xB8, 0x4B, 255);
+                    p.critical = Color::from_rgba8(0xFF, 0x5E, 0x6C, 255);
+                }
+            }
+            StylePreset::Paper => {
+                p.is_dark = false;
+                p.bg = Color::from_rgba8(0xF6, 0xF2, 0xEA, 254);
+                p.surface = Color::from_rgba8(0xFF, 0xFD, 0xF9, 255);
+                p.hover = Color::from_rgba8(0xEC, 0xE5, 0xD8, 255);
+                p.border = Color::from_rgba8(0xDF, 0xD7, 0xC8, 255);
+                p.border_subtle = Color::from_rgba8(0xE8, 0xE0, 0xD2, 255);
+                p.text_primary = Color::from_rgba8(0x23, 0x1F, 0x1B, 255);
+                p.text_secondary = Color::from_rgba8(0x5E, 0x56, 0x4C, 255);
+                p.text_muted = Color::from_rgba8(0x87, 0x7E, 0x71, 255);
+                p.success = Color::from_rgba8(0x2F, 0x6F, 0x4E, 255);
+                p.warning = Color::from_rgba8(0xB8, 0x56, 0x2C, 255);
+                p.critical = Color::from_rgba8(0xB3, 0x3A, 0x32, 255);
+                p.track_bg = Color::from_rgba8(0xE6, 0xDF, 0xD2, 255);
+                p.badge_bg = Color::from_rgba8(0xEE, 0xE8, 0xDC, 255);
+            }
+            StylePreset::Signal | StylePreset::QuotraPro => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x10, 0x14, 0x18, 252);
+                    p.surface = Color::from_rgba8(0x16, 0x1C, 0x22, 255);
+                    p.border = Color::from_rgba8(0x24, 0x2F, 0x3A, 255);
+                    p.success = Color::from_rgba8(0x4C, 0xD4, 0xB0, 255);
                 }
             }
             StylePreset::Pure => {
@@ -266,6 +424,7 @@ impl ThemePalette {
                     p.surface = Color::from_rgba8(0xFA, 0xFA, 0xF9, 254);
                 }
             }
+            StylePreset::Signature | StylePreset::Capsule | StylePreset::Ambient => {}
         }
         p
     }
