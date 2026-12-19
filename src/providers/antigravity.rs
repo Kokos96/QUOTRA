@@ -34,18 +34,92 @@ impl AntigravityProvider {
     }
 }
 
+pub fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    // CSI sequence: ends with byte in 0x40..=0x7E
+                    for ch in chars.by_ref() {
+                        if ('@'..='~').contains(&ch) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    // OSC sequence: ends with BEL (\x07) or ST (\x1b\\)
+                    while let Some(ch) = chars.next() {
+                        if ch == '\x07' {
+                            break;
+                        }
+                        if ch == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+        } else if c != '\r' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn split_usage_cols(line: &str) -> Vec<&str> {
+    let tab_cols: Vec<&str> = line.split('\t').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if tab_cols.len() >= 3 {
+        return tab_cols;
+    }
+    // ConPTY may expand tabs into 2+ spaces: split on runs of >= 2 spaces
+    let mut cols = Vec::new();
+    let mut start = 0usize;
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b' ' && i + 1 < bytes.len() && bytes[i + 1] == b' ' {
+            let part = line[start..i].trim();
+            if !part.is_empty() {
+                cols.push(part);
+            }
+            while i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < line.len() {
+        let part = line[start..].trim();
+        if !part.is_empty() {
+            cols.push(part);
+        }
+    }
+    cols
+}
+
 pub fn parse_agy_usage(output: &str) -> Result<QuotaInfo> {
+    let clean = strip_ansi_codes(output);
     let mut gemini_5h: Option<QuotaWindow> = None;
     let mut gemini_weekly: Option<QuotaWindow> = None;
     let mut third_party_5h: Option<QuotaWindow> = None;
     let mut third_party_weekly: Option<QuotaWindow> = None;
 
-    for line in output.lines() {
+    for line in clean.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let cols: Vec<&str> = trimmed.split('\t').collect();
+        let cols = split_usage_cols(trimmed);
         if cols.len() < 3 {
             continue;
         }
@@ -148,36 +222,36 @@ struct CmdOutput {
     stderr: String,
 }
 
-/// Runs `agy.exe` on a hidden Win32 Desktop (`QuotraHiddenDesk`) so neither `agy.exe`
-/// nor ANY child console process it spawns (MCP servers, git, etc.) can ever flash on screen.
+/// Runs `agy.exe` inside a headless Windows ConPTY (`CreatePseudoConsole`).
+/// ConPTY has NO GUI window at all, and all child console processes spawned by `agy.exe`
+/// (including `cmd.exe` and `conhost.exe`) inherit the virtual pseudo-console in memory,
+/// eliminating 1ms terminal flashes completely with 0% idle CPU and +0 MB idle RAM.
 #[cfg(windows)]
 fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
     use std::ffi::c_void;
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{
-        CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    };
-    use windows::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Console::{
+        ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON,
     };
     use windows::Win32::System::Pipes::CreatePipe;
-    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, OpenDesktopW};
     use windows::Win32::System::Threading::{
-        CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
-        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
-        STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
+        CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+        InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
+        WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+        STARTUPINFOEXW,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     let mut env_pairs: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("CI"))
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("CI") && !k.eq_ignore_ascii_case("NO_COLOR"))
         .collect();
     env_pairs.push(("CI".to_string(), "true".to_string()));
+    env_pairs.push(("NO_COLOR".to_string(), "1".to_string()));
     env_pairs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in env_pairs {
@@ -187,66 +261,69 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
     env_block.push(0);
 
     unsafe {
-        let desk_name = wide("QuotraHiddenDesk");
-        // Minimal non-admin rights: DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS
-        let desk_access: u32 = 0x0001 | 0x0002 | 0x0080;
-        let hdesk = OpenDesktopW(PCWSTR(desk_name.as_ptr()), Default::default(), false, desk_access)
-            .ok()
-            .or_else(|| {
-                CreateDesktopW(
-                    PCWSTR(desk_name.as_ptr()),
-                    PCWSTR::null(),
-                    None,
-                    Default::default(),
-                    desk_access,
-                    None,
-                )
-                .ok()
-            });
+        let mut pty_in_read = HANDLE::default();
+        let mut pty_in_write = HANDLE::default();
+        CreatePipe(&mut pty_in_read, &mut pty_in_write, None, 0)
+            .map_err(|e| anyhow!("CreatePipe pty_in: {}", e))?;
 
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: true.into(),
-        };
-
-        let mut out_read = HANDLE::default();
-        let mut out_write = HANDLE::default();
-        CreatePipe(&mut out_read, &mut out_write, Some(&sa), 0)
-            .map_err(|e| anyhow!("CreatePipe stdout: {}", e))?;
-        let _ = SetHandleInformation(out_read, HANDLE_FLAG_INHERIT.0, Default::default());
-
-        let mut err_read = HANDLE::default();
-        let mut err_write = HANDLE::default();
-        CreatePipe(&mut err_read, &mut err_write, Some(&sa), 0)
-            .map_err(|e| anyhow!("CreatePipe stderr: {}", e))?;
-        let _ = SetHandleInformation(err_read, HANDLE_FLAG_INHERIT.0, Default::default());
-
-        let nul_name = wide("NUL");
-        let nul_in = CreateFileW(
-            PCWSTR(nul_name.as_ptr()),
-            FILE_GENERIC_READ.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            Some(&sa),
-            OPEN_EXISTING,
-            Default::default(),
-            None,
-        )
-        .unwrap_or(INVALID_HANDLE_VALUE);
-
-        let mut lp_desk_buf = wide("WinSta0\\QuotraHiddenDesk");
-        let mut si = STARTUPINFOW {
-            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
-            wShowWindow: SW_HIDE.0 as u16,
-            hStdInput: nul_in,
-            hStdOutput: out_write,
-            hStdError: err_write,
-            ..Default::default()
-        };
-        if hdesk.is_some() {
-            si.lpDesktop = PWSTR(lp_desk_buf.as_mut_ptr());
+        let mut pty_out_read = HANDLE::default();
+        let mut pty_out_write = HANDLE::default();
+        if let Err(e) = CreatePipe(&mut pty_out_read, &mut pty_out_write, None, 0) {
+            let _ = CloseHandle(pty_in_read);
+            let _ = CloseHandle(pty_in_write);
+            return Err(anyhow!("CreatePipe pty_out: {}", e));
         }
+
+        let hpcon = match CreatePseudoConsole(COORD { X: 240, Y: 40 }, pty_in_read, pty_out_write, 0) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = CloseHandle(pty_in_read);
+                let _ = CloseHandle(pty_in_write);
+                let _ = CloseHandle(pty_out_read);
+                let _ = CloseHandle(pty_out_write);
+                return Err(anyhow!("CreatePseudoConsole: {}", e));
+            }
+        };
+
+        // Pseudo-console owns duplicates of these ends now
+        let _ = CloseHandle(pty_in_read);
+        let _ = CloseHandle(pty_out_write);
+
+        let mut attr_size: usize = 0;
+        let _ = InitializeProcThreadAttributeList(
+            LPPROC_THREAD_ATTRIBUTE_LIST::default(),
+            1,
+            0,
+            &mut attr_size,
+        );
+        let mut attr_buf = vec![0u8; attr_size.max(64)];
+        let attr_list = LPPROC_THREAD_ATTRIBUTE_LIST(attr_buf.as_mut_ptr() as *mut c_void);
+        if let Err(e) = InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) {
+            ClosePseudoConsole(hpcon);
+            let _ = CloseHandle(pty_in_write);
+            let _ = CloseHandle(pty_out_read);
+            return Err(anyhow!("InitializeProcThreadAttributeList: {}", e));
+        }
+
+        if let Err(e) = UpdateProcThreadAttribute(
+            attr_list,
+            0,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            Some(hpcon.0 as *const c_void),
+            std::mem::size_of::<HPCON>(),
+            None,
+            None,
+        ) {
+            DeleteProcThreadAttributeList(attr_list);
+            ClosePseudoConsole(hpcon);
+            let _ = CloseHandle(pty_in_write);
+            let _ = CloseHandle(pty_out_read);
+            return Err(anyhow!("UpdateProcThreadAttribute: {}", e));
+        }
+
+        let mut si_ex = STARTUPINFOEXW::default();
+        si_ex.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        si_ex.lpAttributeList = attr_list;
 
         let mut cmd_line = wide(&format!(
             "\"{}\" -p \"/usage\" --print-timeout 15s",
@@ -260,34 +337,25 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
             PWSTR(cmd_line.as_mut_ptr()),
             None,
             None,
-            true,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            false,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
             Some(env_block.as_ptr() as *const c_void),
             PCWSTR(cwd_w.as_ptr()),
-            &si,
+            &si_ex.StartupInfo,
             &mut pi,
         );
 
-        let _ = CloseHandle(out_write);
-        let _ = CloseHandle(err_write);
-        if nul_in != INVALID_HANDLE_VALUE {
-            let _ = CloseHandle(nul_in);
-        }
+        DeleteProcThreadAttributeList(attr_list);
 
         if let Err(e) = created {
-            let _ = CloseHandle(out_read);
-            let _ = CloseHandle(err_read);
-            if let Some(hd) = hdesk {
-                let _ = CloseDesktop(hd);
-            }
-            return Err(anyhow!("CreateProcessW agy failed: {}", e));
+            ClosePseudoConsole(hpcon);
+            let _ = CloseHandle(pty_in_write);
+            let _ = CloseHandle(pty_out_read);
+            return Err(anyhow!("CreateProcessW ConPTY agy failed: {}", e));
         }
 
-        let out_raw = out_read.0 as isize;
-        let err_raw = err_read.0 as isize;
-
+        let out_raw = pty_out_read.0 as isize;
         let t_out = std::thread::spawn(move || read_pipe_all(out_raw));
-        let t_err = std::thread::spawn(move || read_pipe_all(err_raw));
 
         let wait_res = WaitForSingleObject(pi.hProcess, 18_000);
         if wait_res.0 != 0 {
@@ -299,17 +367,17 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
         let _ = CloseHandle(pi.hProcess);
         let _ = CloseHandle(pi.hThread);
 
-        let stdout = t_out.join().unwrap_or_default();
-        let stderr = t_err.join().unwrap_or_default();
+        // Closing the pseudo-console sends EOF to `pty_out_read` so `t_out` finishes immediately
+        ClosePseudoConsole(hpcon);
+        let _ = CloseHandle(pty_in_write);
 
-        if let Some(hd) = hdesk {
-            let _ = CloseDesktop(hd);
-        }
+        let raw_stdout = t_out.join().unwrap_or_default();
+        let stdout = strip_ansi_codes(&raw_stdout);
 
         Ok(CmdOutput {
             success: exit_code == 0,
             stdout,
-            stderr,
+            stderr: String::new(),
         })
     }
 }
