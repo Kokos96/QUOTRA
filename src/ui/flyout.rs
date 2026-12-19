@@ -149,7 +149,8 @@ pub fn render_flyout_pixmap_animated(
     let panel_r = config.style_preset.panel_radius() * s;
     fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, palette.bg);
     stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, 1.0, palette.border);
-    if matches!(config.style_preset, StylePreset::Fluent | StylePreset::QuotraOne) && palette.is_dark {
+    if matches!(config.style_preset, StylePreset::Fluent | StylePreset::QuotraOne | StylePreset::Liquid | StylePreset::QuotraX) && palette.is_dark {
+        let alpha = if matches!(config.style_preset, StylePreset::Liquid | StylePreset::QuotraX) { 68 } else { 36 };
         stroke_line(
             &mut pixmap,
             panel_r,
@@ -157,10 +158,25 @@ pub fn render_flyout_pixmap_animated(
             wf - panel_r,
             1.5,
             1.0,
-            Color::from_rgba8(255, 255, 255, 36),
+            Color::from_rgba8(255, 255, 255, alpha),
         );
     } else if config.style_preset == StylePreset::Signature {
         stroke_line(&mut pixmap, panel_r, 1.5, wf - panel_r, 1.5, 2.0 * s, palette.success);
+    } else if config.style_preset == StylePreset::Island {
+        let nw = 44.0 * s;
+        fill_rounded_rect(&mut pixmap, (wf - nw) * 0.5, 5.0 * s, nw, 3.2 * s, 1.6 * s, palette.border);
+    } else if config.style_preset == StylePreset::Hud {
+        let bl = 12.0 * s;
+        let c = palette.success;
+        // 4 tactical HUD corner brackets
+        stroke_line(&mut pixmap, 1.5, 1.5, 1.5 + bl, 1.5, 1.6 * s, c);
+        stroke_line(&mut pixmap, 1.5, 1.5, 1.5, 1.5 + bl, 1.6 * s, c);
+        stroke_line(&mut pixmap, wf - 1.5 - bl, 1.5, wf - 1.5, 1.5, 1.6 * s, c);
+        stroke_line(&mut pixmap, wf - 1.5, 1.5, wf - 1.5, 1.5 + bl, 1.6 * s, c);
+        stroke_line(&mut pixmap, 1.5, hf - 1.5, 1.5 + bl, hf - 1.5, 1.6 * s, c);
+        stroke_line(&mut pixmap, 1.5, hf - 1.5 - bl, 1.5, hf - 1.5, 1.6 * s, c);
+        stroke_line(&mut pixmap, wf - 1.5 - bl, hf - 1.5, wf - 1.5, hf - 1.5, 1.6 * s, c);
+        stroke_line(&mut pixmap, wf - 1.5, hf - 1.5 - bl, wf - 1.5, hf - 1.5, 1.6 * s, c);
     }
 
     let icon_style = IconStyle::from_preset(config.style_preset);
@@ -170,6 +186,7 @@ pub fn render_flyout_pixmap_animated(
         &mut pixmap,
         renderer,
         palette,
+        config.style_preset,
         icon_style,
         view,
         quotas,
@@ -269,6 +286,7 @@ fn render_header(
     pixmap: &mut Pixmap,
     renderer: &Renderer,
     palette: &ThemePalette,
+    preset: StylePreset,
     icon_style: IconStyle,
     view: &FlyoutView,
     quotas: &[QuotaInfo],
@@ -295,18 +313,18 @@ fn render_header(
                 palette.is_dark,
             );
             let title_x = pad + logo_sz as f32 + 8.0 * s;
-            renderer.draw_text(
-                pixmap,
-                "QUOTRA",
-                title_x,
-                14.5 * s,
-                16.0 * s,
-                palette.text_primary,
-                true,
-            );
+            let title_w = if preset == StylePreset::Paper {
+                renderer.draw_serif(pixmap, "QUOTRA", title_x, 14.5 * s, 16.0 * s, palette.text_primary, true);
+                renderer.measure_serif("QUOTRA", 16.0 * s, true)
+            } else if matches!(preset, StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument) {
+                renderer.draw_mono(pixmap, "QUOTRA", title_x, 15.5 * s, 15.5 * s, palette.text_primary);
+                renderer.measure_mono("QUOTRA", 15.5 * s)
+            } else {
+                renderer.draw_text(pixmap, "QUOTRA", title_x, 14.5 * s, 16.0 * s, palette.text_primary, true);
+                renderer.measure_text("QUOTRA", 16.0 * s, true)
+            };
 
             // Subtle monitoring status pill
-            let title_w = renderer.measure_text("QUOTRA", 16.0 * s, true);
             let status_x = title_x + title_w + 9.0 * s;
             let (dot_col, status_txt) = if refreshing {
                 (palette.warning, "Оновлення")
@@ -578,27 +596,30 @@ fn render_overview(
             format!("Оновлено о {}", local_dt.format("%H:%M:%S"))
         })
         .unwrap_or_else(|| "Очікування оновлення...".to_string());
-    renderer.draw_text(
-        pixmap,
-        &updated_str,
-        pad,
-        hf - 23.0 * s,
-        11.0 * s,
-        palette.text_muted,
-        false,
+    let is_mono_footer = matches!(
+        config.style_preset,
+        StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument
     );
+    let is_serif_footer = config.style_preset == StylePreset::Paper;
+    if is_mono_footer {
+        renderer.draw_mono(pixmap, &updated_str, pad, hf - 22.0 * s, 10.5 * s, palette.text_muted);
+    } else if is_serif_footer {
+        renderer.draw_serif(pixmap, &updated_str, pad, hf - 23.0 * s, 11.0 * s, palette.text_muted, false);
+    } else {
+        renderer.draw_text(pixmap, &updated_str, pad, hf - 23.0 * s, 11.0 * s, palette.text_muted, false);
+    }
 
     let int_str = format!("авто: {} хв", config.refresh_interval_secs / 60);
-    let iw = renderer.measure_text(&int_str, 11.0 * s, false);
-    renderer.draw_text(
-        pixmap,
-        &int_str,
-        pad + content_w - iw,
-        hf - 23.0 * s,
-        11.0 * s,
-        palette.text_muted,
-        false,
-    );
+    if is_mono_footer {
+        let iw = renderer.measure_mono(&int_str, 10.5 * s);
+        renderer.draw_mono(pixmap, &int_str, pad + content_w - iw, hf - 22.0 * s, 10.5 * s, palette.text_muted);
+    } else if is_serif_footer {
+        let iw = renderer.measure_serif(&int_str, 11.0 * s, false);
+        renderer.draw_serif(pixmap, &int_str, pad + content_w - iw, hf - 23.0 * s, 11.0 * s, palette.text_muted, false);
+    } else {
+        let iw = renderer.measure_text(&int_str, 11.0 * s, false);
+        renderer.draw_text(pixmap, &int_str, pad + content_w - iw, hf - 23.0 * s, 11.0 * s, palette.text_muted, false);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1146,15 +1167,14 @@ fn render_style_picker(
 
     // Mini preview header: logo + preset label + live style-matched icons (Pin, Refresh, Settings)
     renderer.draw_logo(pixmap, px.round() as i32, (y + 8.0 * s).round() as i32, (14.0 * s).round() as u32, prev_pal.is_dark);
-    renderer.draw_text(
-        pixmap,
-        &format!("Прев'ю · {}", preview_preset.label()),
-        px + 20.0 * s,
-        y + 8.5 * s,
-        12.0 * s,
-        prev_pal.text_primary,
-        true,
-    );
+    let prev_title = format!("Прев'ю · {}", preview_preset.label());
+    if preview_preset == StylePreset::Paper {
+        renderer.draw_serif(pixmap, &prev_title, px + 20.0 * s, y + 8.5 * s, 12.0 * s, prev_pal.text_primary, true);
+    } else if matches!(preview_preset, StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument) {
+        renderer.draw_mono(pixmap, &prev_title, px + 20.0 * s, y + 9.0 * s, 11.5 * s, prev_pal.text_primary);
+    } else {
+        renderer.draw_text(pixmap, &prev_title, px + 20.0 * s, y + 8.5 * s, 12.0 * s, prev_pal.text_primary, true);
+    }
     for (idx, ic) in [VectorIcon::Pin, VectorIcon::Refresh, VectorIcon::Settings].iter().enumerate() {
         let icx = px + pw - (2 - idx) as f32 * 22.0 * s - 8.0 * s;
         renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 15.0 * s, 13.5 * s, prev_pal.text_secondary, 0.0, false);

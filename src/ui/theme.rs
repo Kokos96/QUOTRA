@@ -144,7 +144,7 @@ impl StylePreset {
 
     pub fn layout_kind(&self) -> LayoutKind {
         match self {
-            Self::Pure | Self::Paper => LayoutKind::Pure,
+            Self::Pure => LayoutKind::Pure,
             Self::Signature | Self::QuotraOne => LayoutKind::DualTrack,
             Self::Orbit | Self::QuotraX => LayoutKind::Orbit,
             Self::Instrument => LayoutKind::Instrument,
@@ -155,7 +155,7 @@ impl StylePreset {
             Self::Signal => LayoutKind::Signal,
             Self::Dot => LayoutKind::Dot,
             Self::Horizon => LayoutKind::Horizon,
-            Self::Fluent | Self::Liquid | Self::Graphite | Self::Island | Self::Capsule | Self::Ambient => LayoutKind::Fluent,
+            Self::Fluent | Self::Liquid | Self::Graphite | Self::Island | Self::Paper | Self::Capsule | Self::Ambient => LayoutKind::Fluent,
         }
     }
 
