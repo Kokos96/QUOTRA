@@ -48,8 +48,8 @@ mod win_app {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, GetCursorPos, GetMessageW, LoadCursorW, PostMessageW, PostQuitMessage,
-        RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu,
+        DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadCursorW, PostMessageW,
+        PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TrackPopupMenu,
         TranslateMessage, HMENU, IDC_ARROW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
         MSG, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
         WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -60,6 +60,7 @@ mod win_app {
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_APP_DATA_UPDATED: u32 = WM_APP + 1;
     const TIMER_SYNC_ID: usize = 1;
+    const TIMER_ANIM_ID: usize = 2;
 
     const CMD_REFRESH: u32 = 1001;
     const CMD_CYCLE_MODE: u32 = 1002;
@@ -84,6 +85,9 @@ mod win_app {
         flyout_hover: Option<FlyoutAction>,
         flyout_layout: FlyoutLayout,
         last_anchor: Option<TaskbarAnchor>,
+        flyout_opened_at: Option<std::time::Instant>,
+        refresh_angle: f32,
+        anim_running: bool,
     }
 
     thread_local! {
@@ -199,6 +203,9 @@ mod win_app {
                 flyout_hover: None,
                 flyout_layout: FlyoutLayout::default(),
                 last_anchor: None,
+                flyout_opened_at: None,
+                refresh_angle: 0.0,
+                anim_running: false,
             };
 
             APP.with(|cell| {
@@ -345,6 +352,44 @@ mod win_app {
         }
     }
 
+    fn ensure_anim_timer() {
+        let hwnd = APP.with(|cell| {
+            let Ok(mut b) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let app = b.as_mut()?;
+            if !app.anim_running {
+                app.anim_running = true;
+                return Some(app.pill_hwnd);
+            }
+            None
+        });
+        if let Some(h) = hwnd {
+            unsafe {
+                let _ = SetTimer(h, TIMER_ANIM_ID, 16, None);
+            }
+        }
+    }
+
+    fn stop_anim_timer() {
+        let hwnd = APP.with(|cell| {
+            let Ok(mut b) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let app = b.as_mut()?;
+            if app.anim_running {
+                app.anim_running = false;
+                return Some(app.pill_hwnd);
+            }
+            None
+        });
+        if let Some(h) = hwnd {
+            unsafe {
+                let _ = KillTimer(h, TIMER_ANIM_ID);
+            }
+        }
+    }
+
     fn redraw_flyout() {
         let prepared = APP.with(|cell| {
             let Ok(mut borrow) = cell.try_borrow_mut() else {
@@ -358,6 +403,21 @@ mod win_app {
             let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
             let hist_snap = app.history.read().map(|h| h.clone()).unwrap_or_default();
             let is_ref = app.refreshing.load(Ordering::Relaxed);
+
+            // Smooth 180ms ease-out-cubic open slide + fade
+            let (alpha, slide_y) = if let Some(t0) = app.flyout_opened_at {
+                let p = (t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+                let ease = 1.0 - (1.0 - p).powi(3);
+                if p >= 1.0 {
+                    app.flyout_opened_at = None;
+                }
+                let a = (ease * 255.0).round() as u8;
+                let dy = ((1.0 - ease) * 12.0 * anchor.dpi_scale).round() as i32;
+                (a, dy)
+            } else {
+                (255u8, 0i32)
+            };
+
             let (pm_pos, layout) = prepare_flyout(
                 &app.renderer,
                 &snapshot,
@@ -367,13 +427,15 @@ mod win_app {
                 &app.view,
                 is_ref,
                 app.flyout_hover.as_ref(),
+                app.refresh_angle,
+                slide_y,
             );
             app.flyout_layout = layout;
-            pm_pos.map(|(pm, x, y)| (app.flyout_hwnd, pm, x, y))
+            pm_pos.map(|(pm, x, y)| (app.flyout_hwnd, pm, x, y, alpha))
         });
 
-        if let Some((hwnd, pm, x, y)) = prepared {
-            apply_flyout(hwnd, &pm, x, y);
+        if let Some((hwnd, pm, x, y, alpha)) = prepared {
+            apply_flyout(hwnd, &pm, x, y, alpha);
         }
     }
 
@@ -386,7 +448,10 @@ mod win_app {
                 return (false, None);
             };
             app.flyout_open = !app.flyout_open;
-            if !app.flyout_open {
+            if app.flyout_open {
+                app.flyout_opened_at = Some(std::time::Instant::now());
+            } else {
+                app.flyout_opened_at = None;
                 app.view = FlyoutView::Overview;
                 app.flyout_hover = None;
             }
@@ -396,6 +461,7 @@ mod win_app {
         redraw_pill();
         if should_show {
             redraw_flyout();
+            ensure_anim_timer();
             if let Some(hwnd) = flyout_hwnd {
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOW);
@@ -570,6 +636,18 @@ mod win_app {
                 });
                 redraw_flyout();
             }
+            FlyoutAction::CycleStylePreset => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.cycle_style_preset();
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
             FlyoutAction::CycleTheme => {
                 APP.with(|cell| {
                     if let Some(app) = cell.borrow_mut().as_mut() {
@@ -717,13 +795,51 @@ mod win_app {
             WM_APP_DATA_UPDATED => {
                 redraw_pill();
                 redraw_flyout();
+                let is_ref = APP.with(|c| {
+                    c.try_borrow()
+                        .ok()
+                        .and_then(|b| b.as_ref().map(|a| a.refreshing.load(Ordering::Relaxed) && a.flyout_open))
+                        .unwrap_or(false)
+                });
+                if is_ref {
+                    ensure_anim_timer();
+                }
                 LRESULT(0)
             }
             WM_TIMER => {
-                redraw_pill();
-                let open = APP.with(|c| c.borrow().as_ref().map(|a| a.flyout_open).unwrap_or(false));
-                if open {
+                if wparam.0 == TIMER_ANIM_ID {
+                    let keep_going = APP.with(|c| {
+                        let Ok(mut b) = c.try_borrow_mut() else {
+                            return false;
+                        };
+                        let Some(app) = b.as_mut() else { return false };
+                        if !app.flyout_open {
+                            app.flyout_opened_at = None;
+                            return false;
+                        }
+                        let is_ref = app.refreshing.load(Ordering::Relaxed);
+                        if is_ref {
+                            app.refresh_angle = (app.refresh_angle + 0.22) % std::f32::consts::TAU;
+                        } else {
+                            app.refresh_angle = 0.0;
+                        }
+                        app.flyout_opened_at.is_some() || is_ref
+                    });
                     redraw_flyout();
+                    if !keep_going {
+                        stop_anim_timer();
+                    }
+                } else {
+                    redraw_pill();
+                    let open = APP.with(|c| {
+                        c.try_borrow()
+                            .ok()
+                            .and_then(|b| b.as_ref().map(|a| a.flyout_open))
+                            .unwrap_or(false)
+                    });
+                    if open {
+                        redraw_flyout();
+                    }
                 }
                 LRESULT(0)
             }

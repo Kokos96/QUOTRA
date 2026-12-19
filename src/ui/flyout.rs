@@ -2,10 +2,11 @@ use crate::config::AppConfig;
 use crate::history::UsageHistory;
 use crate::providers::QuotaInfo;
 use crate::ui::render::{
-    draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset,
-    format_reset_time, stroke_line, stroke_rounded_rect, ProviderIcon, RectF, Renderer, VectorIcon,
+    draw_vector_icon, draw_vector_icon_styled, fill_circle, fill_rounded_rect,
+    format_absolute_reset, format_reset_time, stroke_line, stroke_rounded_rect, IconStyle,
+    ProviderIcon, RectF, Renderer, VectorIcon,
 };
-use crate::ui::theme::{radius, space, QuotaLevel, ThemeMode, ThemePalette};
+use crate::ui::theme::{radius, space, QuotaLevel, StylePreset, ThemeMode, ThemePalette};
 use chrono::Local;
 use tiny_skia::{Color, Pixmap};
 
@@ -24,6 +25,7 @@ pub enum FlyoutAction {
     BackToOverview,
     OpenProvider(String),
     ToggleAutostart,
+    CycleStylePreset,
     CycleTheme,
     CycleDisplayMode,
     CycleInterval,
@@ -64,6 +66,33 @@ pub fn render_flyout_pixmap(
     hover_action: Option<&FlyoutAction>,
     s: f32,
 ) -> (Option<Pixmap>, FlyoutLayout) {
+    render_flyout_pixmap_animated(
+        renderer,
+        quotas,
+        history,
+        config,
+        palette,
+        view,
+        refreshing,
+        hover_action,
+        s,
+        0.0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_flyout_pixmap_animated(
+    renderer: &Renderer,
+    quotas: &[QuotaInfo],
+    history: &UsageHistory,
+    config: &AppConfig,
+    palette: &ThemePalette,
+    view: &FlyoutView,
+    refreshing: bool,
+    hover_action: Option<&FlyoutAction>,
+    s: f32,
+    refresh_angle: f32,
+) -> (Option<Pixmap>, FlyoutLayout) {
     let width_dip = 376.0_f32;
     let critical_alert = find_critical_alert(quotas);
 
@@ -98,7 +127,7 @@ pub fn render_flyout_pixmap(
             }
             h.clamp(240.0, 560.0)
         }
-        FlyoutView::Settings => 404.0_f32,
+        FlyoutView::Settings => 442.0_f32,
     };
 
     let w = (width_dip * s).round() as u32;
@@ -119,35 +148,40 @@ pub fn render_flyout_pixmap(
     let content_w = wf - pad * 2.0;
 
     // Outer Windows 11 panel container
-    fill_rounded_rect(
-        &mut pixmap,
-        1.0,
-        1.0,
-        wf - 2.0,
-        hf - 2.0,
-        radius::LG * s,
-        palette.bg,
-    );
-    stroke_rounded_rect(
-        &mut pixmap,
-        1.0,
-        1.0,
-        wf - 2.0,
-        hf - 2.0,
-        radius::LG * s,
-        1.0,
-        palette.border,
-    );
+    let panel_r = match config.style_preset {
+        StylePreset::Terminal => radius::XS * s,
+        _ => radius::LG * s,
+    };
+    fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, palette.bg);
+    stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, 1.0, palette.border);
+    // Fluent 2 subtle top specular highlight rim
+    if config.style_preset == StylePreset::Fluent && palette.is_dark {
+        stroke_line(
+            &mut pixmap,
+            panel_r,
+            1.5,
+            wf - panel_r,
+            1.5,
+            1.0,
+            Color::from_rgba8(255, 255, 255, 36),
+        );
+    } else if config.style_preset == StylePreset::Signature {
+        stroke_line(&mut pixmap, panel_r, 1.5, wf - panel_r, 1.5, 2.0 * s, palette.success);
+    }
+
+    let icon_style = IconStyle::from_preset(config.style_preset);
 
     // Header
     render_header(
         &mut pixmap,
         renderer,
         palette,
+        icon_style,
         view,
         quotas,
         config.pinned,
         refreshing,
+        refresh_angle,
         hover_action,
         &mut layout,
         pad,
@@ -225,10 +259,12 @@ fn render_header(
     pixmap: &mut Pixmap,
     renderer: &Renderer,
     palette: &ThemePalette,
+    icon_style: IconStyle,
     view: &FlyoutView,
     quotas: &[QuotaInfo],
     pinned: bool,
     refreshing: bool,
+    refresh_angle: f32,
     hover_action: Option<&FlyoutAction>,
     layout: &mut FlyoutLayout,
     pad: f32,
@@ -287,14 +323,16 @@ fn render_header(
                 w: btn_sz,
                 h: btn_sz,
             };
-            draw_vec_button(
+            draw_vec_button_styled(
                 pixmap,
                 back_rect,
                 VectorIcon::Back,
+                icon_style,
                 palette,
                 s,
                 hover_action == Some(&FlyoutAction::BackToOverview),
                 false,
+                0.0,
             );
             layout
                 .buttons
@@ -322,14 +360,16 @@ fn render_header(
                 w: btn_sz,
                 h: btn_sz,
             };
-            draw_vec_button(
+            draw_vec_button_styled(
                 pixmap,
                 back_rect,
                 VectorIcon::Back,
+                icon_style,
                 palette,
                 s,
                 hover_action == Some(&FlyoutAction::BackToOverview),
                 false,
+                0.0,
             );
             layout
                 .buttons
@@ -367,32 +407,38 @@ fn render_header(
         h: btn_sz,
     };
 
-    draw_vec_button(
+    draw_vec_button_styled(
         pixmap,
         pin_rect,
         VectorIcon::Pin,
+        icon_style,
         palette,
         s,
         hover_action == Some(&FlyoutAction::TogglePin),
         pinned,
+        0.0,
     );
-    draw_vec_button(
+    draw_vec_button_styled(
         pixmap,
         refresh_rect,
         VectorIcon::Refresh,
+        icon_style,
         palette,
         s,
         hover_action == Some(&FlyoutAction::Refresh),
         refreshing,
+        if refreshing { refresh_angle } else { 0.0 },
     );
-    draw_vec_button(
+    draw_vec_button_styled(
         pixmap,
         settings_rect,
         VectorIcon::Settings,
+        icon_style,
         palette,
         s,
         hover_action == Some(&FlyoutAction::ToggleSettings),
         *view == FlyoutView::Settings,
+        0.0,
     );
 
     layout.buttons.push((pin_rect, FlyoutAction::TogglePin));
@@ -661,20 +707,51 @@ fn render_overview(
                         cy += 17.0 * s;
                     }
 
-                    // Progress bar
-                    let bar_h = 5.0 * s;
-                    fill_rounded_rect(pixmap, cx, cy, cw, bar_h, bar_h * 0.5, palette.track_bg);
+                    // Progress bar (preset-aware!)
                     let frac = (win.remaining_percent / 100.0).clamp(0.0, 1.0);
-                    if frac > 0.005 {
-                        fill_rounded_rect(
-                            pixmap,
-                            cx,
-                            cy,
-                            (cw * frac).max(bar_h),
-                            bar_h,
-                            bar_h * 0.5,
-                            bar_col,
-                        );
+                    match config.style_preset {
+                        StylePreset::Dot => {
+                            let dots = 20;
+                            let filled = (frac * dots as f32).round() as usize;
+                            let step = cw / dots as f32;
+                            let dr = (2.7 * s).min(step * 0.36);
+                            for i in 0..dots {
+                                let col = if i < filled { bar_col } else { palette.track_bg };
+                                fill_circle(pixmap, cx + i as f32 * step + step * 0.5, cy + 2.5 * s, dr, col);
+                            }
+                        }
+                        StylePreset::Pure => {
+                            let bar_h = 2.2 * s;
+                            fill_rounded_rect(pixmap, cx, cy + 1.5 * s, cw, bar_h, bar_h * 0.5, palette.track_bg);
+                            if frac > 0.005 {
+                                fill_rounded_rect(pixmap, cx, cy + 1.5 * s, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
+                            }
+                        }
+                        StylePreset::Terminal => {
+                            let segs = 16;
+                            let filled = (frac * segs as f32).round() as usize;
+                            let gap = 2.0 * s;
+                            let sw = (cw - gap * (segs as f32 - 1.0)) / segs as f32;
+                            for i in 0..segs {
+                                let col = if i < filled { bar_col } else { palette.track_bg };
+                                fill_rounded_rect(pixmap, cx + i as f32 * (sw + gap), cy, sw, 5.5 * s, 1.0, col);
+                            }
+                        }
+                        _ => {
+                            let bar_h = 5.0 * s;
+                            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, bar_h * 0.5, palette.track_bg);
+                            if frac > 0.005 {
+                                fill_rounded_rect(
+                                    pixmap,
+                                    cx,
+                                    cy,
+                                    (cw * frac).max(bar_h),
+                                    bar_h,
+                                    bar_h * 0.5,
+                                    bar_col,
+                                );
+                            }
+                        }
                     }
                     cy += 9.0 * s;
 
@@ -956,6 +1033,20 @@ fn render_settings(
     renderer.draw_text(pixmap, "ВИГЛЯД", pad + 2.0 * s, y, 10.0 * s, palette.text_muted, true);
     y += 16.0 * s;
 
+    let r_style = RectF { x: pad, y, w: content_w, h: row_h };
+    draw_value_row(
+        pixmap,
+        renderer,
+        r_style,
+        "Стиль інтерфейсу",
+        config.style_preset.label(),
+        palette,
+        s,
+        hover_action == Some(&FlyoutAction::CycleStylePreset),
+    );
+    layout.buttons.push((r_style, FlyoutAction::CycleStylePreset));
+    y += row_h + 4.0 * s;
+
     let r_theme = RectF { x: pad, y, w: content_w, h: row_h };
     let theme_lbl = match config.theme_mode {
         ThemeMode::System => "Системна",
@@ -1179,6 +1270,21 @@ fn draw_vec_button(
     hovered: bool,
     active: bool,
 ) {
+    draw_vec_button_styled(pixmap, rect, icon, IconStyle::Fluent, palette, s, hovered, active, 0.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_vec_button_styled(
+    pixmap: &mut Pixmap,
+    rect: RectF,
+    icon: VectorIcon,
+    style: IconStyle,
+    palette: &ThemePalette,
+    s: f32,
+    hovered: bool,
+    active: bool,
+    rotation: f32,
+) {
     let bg = if active {
         palette.accent_bg
     } else if hovered {
@@ -1196,13 +1302,15 @@ fn draw_vec_button(
     } else {
         palette.text_secondary
     };
-    draw_vector_icon(
+    draw_vector_icon_styled(
         pixmap,
         icon,
+        style,
         rect.x + rect.w * 0.5,
         rect.y + rect.h * 0.5,
-        14.0 * s,
+        14.5 * s,
         icon_col,
+        rotation,
     );
 }
 
@@ -1359,11 +1467,11 @@ fn find_critical_alert<'a>(
 
 #[cfg(windows)]
 pub mod win {
-    use super::{render_flyout_pixmap, FlyoutAction, FlyoutLayout, FlyoutView};
+    use super::{render_flyout_pixmap_animated, FlyoutAction, FlyoutLayout, FlyoutView};
     use crate::config::AppConfig;
     use crate::history::UsageHistory;
     use crate::providers::QuotaInfo;
-    use crate::ui::render::{update_layered_window_from_pixmap, Renderer};
+    use crate::ui::render::{update_layered_window_from_pixmap_alpha, Renderer};
     use crate::ui::taskbar::TaskbarAnchor;
     use crate::ui::theme::ThemePalette;
     use windows::Win32::Foundation::HWND;
@@ -1378,9 +1486,11 @@ pub mod win {
         view: &FlyoutView,
         refreshing: bool,
         hover_action: Option<&FlyoutAction>,
+        refresh_angle: f32,
+        slide_offset_y: i32,
     ) -> (Option<(tiny_skia::Pixmap, i32, i32)>, FlyoutLayout) {
-        let palette = ThemePalette::resolve(config.theme_mode);
-        let (pixmap_opt, layout) = render_flyout_pixmap(
+        let palette = ThemePalette::resolve_preset(config.theme_mode, config.style_preset);
+        let (pixmap_opt, layout) = render_flyout_pixmap_animated(
             renderer,
             quotas,
             history,
@@ -1390,12 +1500,14 @@ pub mod win {
             refreshing,
             hover_action,
             anchor.dpi_scale,
+            refresh_angle,
         );
 
         let prepared = pixmap_opt.map(|pixmap| {
             let x = (anchor.x + anchor.width - layout.width as i32).max(8);
             let y_pos = (anchor.taskbar_top - layout.height as i32
-                - (10.0 * anchor.dpi_scale).round() as i32)
+                - (10.0 * anchor.dpi_scale).round() as i32
+                + slide_offset_y)
                 .max(8);
             (pixmap, x, y_pos)
         });
@@ -1403,7 +1515,7 @@ pub mod win {
         (prepared, layout)
     }
 
-    pub fn apply_flyout(hwnd: HWND, pixmap: &tiny_skia::Pixmap, x: i32, y: i32) {
-        update_layered_window_from_pixmap(hwnd, pixmap, x, y);
+    pub fn apply_flyout(hwnd: HWND, pixmap: &tiny_skia::Pixmap, x: i32, y: i32, alpha: u8) {
+        update_layered_window_from_pixmap_alpha(hwnd, pixmap, x, y, alpha);
     }
 }

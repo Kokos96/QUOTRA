@@ -1,5 +1,5 @@
 use crate::providers::QuotaInfo;
-use crate::ui::theme::ThemeMode;
+use crate::ui::theme::{StylePreset, ThemeMode};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,6 +42,8 @@ pub struct AppConfig {
     pub display_mode: DisplayMode,
     #[serde(default)]
     pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub style_preset: StylePreset,
     #[serde(default = "default_refresh_secs")]
     pub refresh_interval_secs: u64,
     #[serde(default)]
@@ -65,8 +67,9 @@ fn default_true() -> bool {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            display_mode: DisplayMode::Compact,
+            display_mode: DisplayMode::Detailed,
             theme_mode: ThemeMode::System,
+            style_preset: StylePreset::Fluent,
             refresh_interval_secs: default_refresh_secs(),
             x_offset: 0,
             autostart: false,
@@ -145,6 +148,10 @@ impl AppConfig {
             ThemeMode::Dark => ThemeMode::Light,
             ThemeMode::Light => ThemeMode::System,
         };
+    }
+
+    pub fn cycle_style_preset(&mut self) {
+        self.style_preset = self.style_preset.next();
     }
 }
 

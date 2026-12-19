@@ -14,6 +14,52 @@ impl Default for ThemeMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StylePreset {
+    Fluent,
+    Signature,
+    Graphite,
+    Pro,
+    Orbit,
+    Dot,
+    Terminal,
+    Pure,
+}
+
+impl Default for StylePreset {
+    fn default() -> Self {
+        Self::Fluent
+    }
+}
+
+impl StylePreset {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Fluent => "Fluent (Win11)",
+            Self::Signature => "QUOTRA Signature",
+            Self::Graphite => "Graphite",
+            Self::Pro => "QUOTRA Pro",
+            Self::Orbit => "Orbit Rings",
+            Self::Dot => "Dot Matrix",
+            Self::Terminal => "Terminal",
+            Self::Pure => "Pure",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Fluent => Self::Signature,
+            Self::Signature => Self::Graphite,
+            Self::Graphite => Self::Pro,
+            Self::Pro => Self::Orbit,
+            Self::Orbit => Self::Dot,
+            Self::Dot => Self::Terminal,
+            Self::Terminal => Self::Pure,
+            Self::Pure => Self::Fluent,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaLevel {
     Normal,   // 26..=100%
@@ -133,17 +179,95 @@ impl ThemePalette {
     }
 
     pub fn resolve(mode: ThemeMode) -> Self {
-        match mode {
-            ThemeMode::Dark => Self::dark(),
-            ThemeMode::Light => Self::light(),
-            ThemeMode::System => {
-                if system_apps_use_light_theme() {
-                    Self::light()
+        Self::resolve_preset(mode, StylePreset::Fluent)
+    }
+
+    pub fn resolve_preset(mode: ThemeMode, preset: StylePreset) -> Self {
+        let is_light = match mode {
+            ThemeMode::Dark => false,
+            ThemeMode::Light => true,
+            ThemeMode::System => system_apps_use_light_theme(),
+        };
+        let mut p = if is_light { Self::light() } else { Self::dark() };
+        match preset {
+            StylePreset::Fluent => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x20, 0x20, 0x22, 246);
+                    p.surface = Color::from_rgba8(0x2B, 0x2B, 0x2E, 255);
+                    p.hover = Color::from_rgba8(0x34, 0x34, 0x38, 255);
+                    p.border = Color::from_rgba8(0x42, 0x42, 0x47, 230);
+                    p.border_subtle = Color::from_rgba8(0x36, 0x36, 0x3B, 220);
+                    p.success = Color::from_rgba8(0x6C, 0xCB, 0x5F, 255);
+                    p.warning = Color::from_rgba8(0xFC, 0xE1, 0x00, 255);
+                    p.critical = Color::from_rgba8(0xFF, 0x99, 0xA4, 255);
+                    p.accent_bg = Color::from_rgba8(0x24, 0x3D, 0x4D, 255);
                 } else {
-                    Self::dark()
+                    p.bg = Color::from_rgba8(0xF3, 0xF3, 0xF3, 250);
+                    p.surface = Color::from_rgba8(0xFF, 0xFF, 0xFF, 255);
+                    p.border = Color::from_rgba8(0xD6, 0xD6, 0xD6, 255);
+                    p.success = Color::from_rgba8(0x0F, 0x7B, 0x0F, 255);
+                    p.warning = Color::from_rgba8(0x9D, 0x5D, 0x00, 255);
+                    p.critical = Color::from_rgba8(0xC4, 0x2B, 0x1C, 255);
+                }
+            }
+            StylePreset::Signature => {}
+            StylePreset::Graphite => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x15, 0x16, 0x19, 252);
+                    p.surface = Color::from_rgba8(0x1C, 0x1E, 0x22, 255);
+                    p.border = Color::from_rgba8(0x2A, 0x2D, 0x34, 255);
+                    p.border_subtle = Color::from_rgba8(0x24, 0x27, 0x2D, 255);
+                }
+            }
+            StylePreset::Pro => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x13, 0x15, 0x18, 252);
+                    p.surface = Color::from_rgba8(0x1B, 0x1E, 0x23, 255);
+                    p.border = Color::from_rgba8(0x2B, 0x30, 0x38, 255);
+                }
+            }
+            StylePreset::Orbit => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x13, 0x15, 0x1A, 252);
+                    p.surface = Color::from_rgba8(0x1B, 0x1E, 0x26, 255);
+                    p.border = Color::from_rgba8(0x2A, 0x2F, 0x3B, 255);
+                }
+            }
+            StylePreset::Dot => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x0E, 0x0E, 0x10, 254);
+                    p.surface = Color::from_rgba8(0x17, 0x17, 0x1A, 255);
+                    p.border = Color::from_rgba8(0x2A, 0x2A, 0x2F, 255);
+                    p.success = Color::from_rgba8(0xF4, 0xF4, 0xF5, 255);
+                    p.critical = Color::from_rgba8(0xFF, 0x3B, 0x30, 255);
+                } else {
+                    p.success = Color::from_rgba8(0x11, 0x11, 0x13, 255);
+                    p.critical = Color::from_rgba8(0xD7, 0x19, 0x21, 255);
+                }
+            }
+            StylePreset::Terminal => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x0C, 0x0F, 0x12, 254);
+                    p.surface = Color::from_rgba8(0x12, 0x16, 0x1B, 255);
+                    p.border = Color::from_rgba8(0x26, 0x30, 0x3A, 255);
+                    p.success = Color::from_rgba8(0x3F, 0xB9, 0x50, 255);
+                    p.warning = Color::from_rgba8(0xD2, 0x99, 0x22, 255);
+                    p.critical = Color::from_rgba8(0xF8, 0x51, 0x49, 255);
+                }
+            }
+            StylePreset::Pure => {
+                if !is_light {
+                    p.bg = Color::from_rgba8(0x11, 0x12, 0x14, 252);
+                    p.surface = Color::from_rgba8(0x11, 0x12, 0x14, 252);
+                    p.border = Color::from_rgba8(0x2A, 0x2D, 0x32, 255);
+                    p.border_subtle = Color::from_rgba8(0x22, 0x24, 0x29, 255);
+                } else {
+                    p.bg = Color::from_rgba8(0xFA, 0xFA, 0xF9, 254);
+                    p.surface = Color::from_rgba8(0xFA, 0xFA, 0xF9, 254);
                 }
             }
         }
+        p
     }
 
     pub fn level_color(&self, level: QuotaLevel) -> Color {

@@ -30,30 +30,29 @@ pub fn measure_pill_width_dip(
     quotas: &[QuotaInfo],
     mode: DisplayMode,
 ) -> f32 {
-    let font_size = 12.5_f32;
+    let font_size = 14.5_f32;
     match mode {
         DisplayMode::Minimal => 38.0,
         DisplayMode::Compact => {
             let text = build_compact_text(quotas);
             let tw = renderer.measure_text(&text, font_size, true);
-            (9.0 + 15.0 + 7.0 + 6.0 + 5.0 + tw + 10.0).max(70.0)
+            (10.0 + 6.5 + 6.0 + tw + 10.0).max(58.0)
         }
         DisplayMode::Detailed => {
-            let mut w = 9.0 + 15.0 + 8.0;
+            let mut w = 10.0;
             if quotas.is_empty() {
                 w += renderer.measure_text("—", font_size, true) + 10.0;
             } else {
                 for (idx, q) in quotas.iter().enumerate() {
                     if idx > 0 {
-                        w += 10.0; // separator spacing
+                        w += 12.0;
                     }
                     let pct_txt = format_provider_pct(q);
-                    // dot (5.2) + gap (4) + icon (13) + gap (4.5) + pct text
-                    w += 5.2 + 4.0 + 13.0 + 4.5 + renderer.measure_text(&pct_txt, font_size, true);
+                    w += 18.0 + 5.5 + renderer.measure_text(&pct_txt, font_size, true);
                 }
                 w += 10.0;
             }
-            w.max(84.0)
+            w.max(76.0)
         }
     }
 }
@@ -118,10 +117,10 @@ pub fn render_taskbar_pixmap(
     }
 
     let use_white_logo = !light_taskbar;
-    let logo_sz = (15.0 * s).round() as u32;
+    let logo_sz = (16.0 * s).round() as u32;
     let logo_y = ((hf - logo_sz as f32) * 0.5).round() as i32;
-    let font_size = 12.5 * s;
-    let text_y = (hf - font_size) * 0.5 - 1.0 * s;
+    let font_size = 14.5 * s;
+    let text_y = (hf - font_size) * 0.5 - 1.2 * s;
 
     match mode {
         DisplayMode::Minimal => {
@@ -137,30 +136,22 @@ pub fn render_taskbar_pixmap(
             );
         }
         DisplayMode::Compact => {
-            let mut cx = 9.0 * s;
-            renderer.draw_logo(&mut pixmap, cx.round() as i32, logo_y, logo_sz, use_white_logo);
-            cx += logo_sz as f32 + 7.0 * s;
-
+            let mut cx = 10.0 * s;
             let level = overall_level(quotas);
-            let dot_r = 2.8 * s;
+            let dot_r = 3.2 * s;
             fill_circle(&mut pixmap, cx + dot_r, hf * 0.5, dot_r, palette.level_color(level));
-            cx += dot_r * 2.0 + 5.0 * s;
+            cx += dot_r * 2.0 + 6.0 * s;
 
             let text = build_compact_text(quotas);
-            renderer.draw_text(
-                &mut pixmap,
-                &text,
-                cx,
-                text_y,
-                font_size,
-                palette.text_primary,
-                true,
-            );
+            let txt_col = match level {
+                QuotaLevel::Critical => palette.critical,
+                QuotaLevel::Warning => palette.warning,
+                _ => palette.text_primary,
+            };
+            renderer.draw_text(&mut pixmap, &text, cx, text_y, font_size, txt_col, true);
         }
         DisplayMode::Detailed => {
-            let mut cx = 9.0 * s;
-            renderer.draw_logo(&mut pixmap, cx.round() as i32, logo_y, logo_sz, use_white_logo);
-            cx += logo_sz as f32 + 8.0 * s;
+            let mut cx = 10.0 * s;
 
             if quotas.is_empty() {
                 renderer.draw_text(
@@ -175,7 +166,6 @@ pub fn render_taskbar_pixmap(
             } else {
                 for (idx, q) in quotas.iter().enumerate() {
                     if idx > 0 {
-                        // Subtle vertical divider
                         let div_color = if light_taskbar {
                             Color::from_rgba8(0, 0, 0, 35)
                         } else {
@@ -183,30 +173,26 @@ pub fn render_taskbar_pixmap(
                         };
                         fill_rounded_rect(
                             &mut pixmap,
-                            cx + 4.0 * s,
-                            hf * 0.28,
+                            cx + 5.0 * s,
+                            hf * 0.25,
                             1.0 * s,
-                            hf * 0.44,
+                            hf * 0.50,
                             0.5,
                             div_color,
                         );
-                        cx += 10.0 * s;
+                        cx += 12.0 * s;
                     }
-                    let dot_r = 2.6 * s;
-                    fill_circle(
-                        &mut pixmap,
-                        cx + dot_r,
-                        hf * 0.5,
-                        dot_r,
-                        palette.level_color(q.level()),
-                    );
-                    cx += dot_r * 2.0 + 4.0 * s;
 
-                    let icon_sz = 14.0 * s;
-                    let icon_col = if q.most_critical_window().is_some() {
-                        palette.text_primary
-                    } else {
+                    let icon_sz = 18.0 * s;
+                    let level = q.level();
+                    let txt_col = if q.most_critical_window().is_none() {
                         palette.text_muted
+                    } else {
+                        match level {
+                            QuotaLevel::Critical => palette.critical,
+                            QuotaLevel::Warning => palette.warning,
+                            _ => palette.text_primary,
+                        }
                     };
                     renderer.draw_provider_brand(
                         &mut pixmap,
@@ -214,12 +200,12 @@ pub fn render_taskbar_pixmap(
                         cx + icon_sz * 0.5,
                         hf * 0.5,
                         icon_sz,
-                        icon_col,
+                        txt_col,
                     );
-                    cx += icon_sz + 4.5 * s;
+                    cx += icon_sz + 5.5 * s;
 
                     let pct_txt = format_provider_pct(q);
-                    renderer.draw_text(&mut pixmap, &pct_txt, cx, text_y, font_size, icon_col, true);
+                    renderer.draw_text(&mut pixmap, &pct_txt, cx, text_y, font_size, txt_col, true);
                     cx += renderer.measure_text(&pct_txt, font_size, true);
                 }
             }
