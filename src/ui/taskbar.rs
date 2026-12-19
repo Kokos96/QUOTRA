@@ -349,21 +349,17 @@ pub mod win {
         }
     }
 
-    pub fn render_taskbar_pill(
-        hwnd: HWND,
+    pub fn prepare_taskbar_pill(
         renderer: &Renderer,
         quotas: &[QuotaInfo],
         config: &AppConfig,
         interaction: PillInteraction,
-    ) -> Option<TaskbarAnchor> {
+    ) -> Option<(TaskbarAnchor, Option<tiny_skia::Pixmap>)> {
         let desired_w_dip = measure_pill_width_dip(renderer, quotas, config.display_mode);
         let anchor = compute_anchor(desired_w_dip, config.x_offset)?;
 
-        unsafe {
-            if !anchor.visible {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                return Some(anchor);
-            }
+        if !anchor.visible {
+            return Some((anchor, None));
         }
 
         let light_taskbar = system_taskbar_uses_light_theme();
@@ -376,23 +372,34 @@ pub mod win {
             anchor.width.max(1) as u32,
             anchor.height.max(1) as u32,
             anchor.dpi_scale,
-        )?;
+        );
 
-        update_layered_window_from_pixmap(hwnd, &pixmap, anchor.x, anchor.y);
+        Some((anchor, pixmap))
+    }
 
+    pub fn apply_taskbar_pill(
+        hwnd: HWND,
+        anchor: TaskbarAnchor,
+        pixmap: Option<tiny_skia::Pixmap>,
+    ) {
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            if !anchor.visible {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                return;
+            }
+            if let Some(pm) = pixmap {
+                update_layered_window_from_pixmap(hwnd, &pm, anchor.x, anchor.y);
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
-
-        Some(anchor)
     }
 }

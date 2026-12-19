@@ -1369,8 +1369,7 @@ pub mod win {
     use windows::Win32::Foundation::HWND;
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_flyout(
-        hwnd: HWND,
+    pub fn prepare_flyout(
         renderer: &Renderer,
         quotas: &[QuotaInfo],
         history: &UsageHistory,
@@ -1379,7 +1378,7 @@ pub mod win {
         view: &FlyoutView,
         refreshing: bool,
         hover_action: Option<&FlyoutAction>,
-    ) -> FlyoutLayout {
+    ) -> (Option<(tiny_skia::Pixmap, i32, i32)>, FlyoutLayout) {
         let palette = ThemePalette::resolve(config.theme_mode);
         let (pixmap_opt, layout) = render_flyout_pixmap(
             renderer,
@@ -1393,14 +1392,18 @@ pub mod win {
             anchor.dpi_scale,
         );
 
-        if let Some(pixmap) = pixmap_opt {
+        let prepared = pixmap_opt.map(|pixmap| {
             let x = (anchor.x + anchor.width - layout.width as i32).max(8);
             let y_pos = (anchor.taskbar_top - layout.height as i32
                 - (10.0 * anchor.dpi_scale).round() as i32)
                 .max(8);
-            update_layered_window_from_pixmap(hwnd, &pixmap, x, y_pos);
-        }
+            (pixmap, x, y_pos)
+        });
 
-        layout
+        (prepared, layout)
+    }
+
+    pub fn apply_flyout(hwnd: HWND, pixmap: &tiny_skia::Pixmap, x: i32, y: i32) {
+        update_layered_window_from_pixmap(hwnd, pixmap, x, y);
     }
 }

@@ -23,10 +23,10 @@ mod win_app {
         antigravity::AntigravityProvider, codex::CodexProvider, AvailabilityStatus, QuotaInfo,
         QuotaProvider,
     };
-    use crate::ui::flyout::win::render_flyout;
+    use crate::ui::flyout::win::{apply_flyout, prepare_flyout};
     use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView};
     use crate::ui::render::Renderer;
-    use crate::ui::taskbar::win::render_taskbar_pill;
+    use crate::ui::taskbar::win::{apply_taskbar_pill, prepare_taskbar_pill};
     use crate::ui::taskbar::{PillInteraction, TaskbarAnchor};
     use std::cell::RefCell;
     use std::sync::{
@@ -95,6 +95,17 @@ mod win_app {
     }
 
     pub fn run() {
+        std::panic::set_hook(Box::new(|info| {
+            if let Some(dir) = AppConfig::data_dir() {
+                let msg = format!("[{}] PANIC: {}\n", chrono::Local::now(), info);
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("crash.log"))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+            }
+        }));
+
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -316,36 +327,38 @@ mod win_app {
     }
 
     fn redraw_pill() {
-        APP.with(|cell| {
-            let mut borrow = cell.borrow_mut();
-            let Some(app) = borrow.as_mut() else { return };
+        let prepared = APP.with(|cell| {
+            let Ok(mut borrow) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let app = borrow.as_mut()?;
             let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
             let interaction = current_pill_interaction(app);
-            if let Some(anchor) = render_taskbar_pill(
-                app.pill_hwnd,
-                &app.renderer,
-                &snapshot,
-                &app.config,
-                interaction,
-            ) {
-                app.last_anchor = Some(anchor);
-            }
+            let (anchor, pixmap) =
+                prepare_taskbar_pill(&app.renderer, &snapshot, &app.config, interaction)?;
+            app.last_anchor = Some(anchor);
+            Some((app.pill_hwnd, anchor, pixmap))
         });
+
+        if let Some((hwnd, anchor, pixmap)) = prepared {
+            apply_taskbar_pill(hwnd, anchor, pixmap);
+        }
     }
 
     fn redraw_flyout() {
-        APP.with(|cell| {
-            let mut borrow = cell.borrow_mut();
-            let Some(app) = borrow.as_mut() else { return };
+        let prepared = APP.with(|cell| {
+            let Ok(mut borrow) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let app = borrow.as_mut()?;
             if !app.flyout_open {
-                return;
+                return None;
             }
-            let Some(anchor) = app.last_anchor else { return };
+            let anchor = app.last_anchor?;
             let snapshot = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
             let hist_snap = app.history.read().map(|h| h.clone()).unwrap_or_default();
             let is_ref = app.refreshing.load(Ordering::Relaxed);
-            app.flyout_layout = render_flyout(
-                app.flyout_hwnd,
+            let (pm_pos, layout) = prepare_flyout(
                 &app.renderer,
                 &snapshot,
                 &hist_snap,
@@ -355,57 +368,67 @@ mod win_app {
                 is_ref,
                 app.flyout_hover.as_ref(),
             );
+            app.flyout_layout = layout;
+            pm_pos.map(|(pm, x, y)| (app.flyout_hwnd, pm, x, y))
         });
+
+        if let Some((hwnd, pm, x, y)) = prepared {
+            apply_flyout(hwnd, &pm, x, y);
+        }
     }
 
     fn toggle_flyout() {
-        let should_show = APP.with(|cell| {
-            let mut borrow = cell.borrow_mut();
+        let (should_show, flyout_hwnd) = APP.with(|cell| {
+            let Ok(mut borrow) = cell.try_borrow_mut() else {
+                return (false, None);
+            };
             let Some(app) = borrow.as_mut() else {
-                return false;
+                return (false, None);
             };
             app.flyout_open = !app.flyout_open;
             if !app.flyout_open {
                 app.view = FlyoutView::Overview;
                 app.flyout_hover = None;
             }
-            app.flyout_open
+            (app.flyout_open, Some(app.flyout_hwnd))
         });
 
         redraw_pill();
         if should_show {
             redraw_flyout();
-            APP.with(|cell| {
-                if let Some(app) = cell.borrow().as_ref() {
-                    unsafe {
-                        let _ = ShowWindow(app.flyout_hwnd, SW_SHOW);
-                        let _ = SetForegroundWindow(app.flyout_hwnd);
-                    }
+            if let Some(hwnd) = flyout_hwnd {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = SetForegroundWindow(hwnd);
                 }
-            });
+            }
         } else {
             hide_flyout(true);
         }
     }
 
     fn hide_flyout(force: bool) {
-        let should_hide = APP.with(|cell| {
-            let mut borrow = cell.borrow_mut();
-            if let Some(app) = borrow.as_mut() {
-                if !force && app.config.pinned {
-                    return false;
-                }
-                app.flyout_open = false;
-                app.view = FlyoutView::Overview;
-                app.flyout_hover = None;
-                unsafe {
-                    let _ = ShowWindow(app.flyout_hwnd, SW_HIDE);
-                }
-                return true;
+        let hwnd_to_hide = APP.with(|cell| {
+            let Ok(mut borrow) = cell.try_borrow_mut() else {
+                return None;
+            };
+            let app = borrow.as_mut()?;
+            if !force && app.config.pinned {
+                return None;
             }
-            false
+            if !app.flyout_open && !force {
+                return None;
+            }
+            app.flyout_open = false;
+            app.view = FlyoutView::Overview;
+            app.flyout_hover = None;
+            Some(app.flyout_hwnd)
         });
-        if should_hide {
+
+        if let Some(hwnd) = hwnd_to_hide {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
             redraw_pill();
         }
     }
