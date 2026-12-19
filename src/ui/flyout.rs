@@ -30,6 +30,8 @@ pub enum FlyoutAction {
     StylePickerPage(usize),
     ToggleAutostart,
     CycleTheme,
+    CycleAccent,
+    CycleRadius,
     CycleDisplayMode,
     CycleInterval,
     ToggleHistory,
@@ -124,8 +126,8 @@ pub fn render_flyout_pixmap_animated(
             }
             h.clamp(240.0, 560.0)
         }
-        FlyoutView::Settings => 442.0_f32,
-        FlyoutView::StylePicker(_) => 486.0_f32,
+        FlyoutView::Settings => 482.0_f32,
+        FlyoutView::StylePicker(_) => 528.0_f32,
     };
 
     let w = (width_dip * s).round() as u32;
@@ -146,7 +148,7 @@ pub fn render_flyout_pixmap_animated(
     let content_w = wf - pad * 2.0;
 
     // Outer Windows 11 panel container
-    let panel_r = config.style_preset.panel_radius() * s;
+    let panel_r = ThemePalette::effective_panel_radius(config.style_preset, config.radius_override) * s;
     fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, palette.bg);
     stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, 1.0, palette.border);
     if matches!(config.style_preset, StylePreset::Fluent | StylePreset::QuotraOne | StylePreset::Liquid | StylePreset::QuotraX) && palette.is_dark {
@@ -874,6 +876,35 @@ fn render_settings(
     layout.buttons.push((r_theme, FlyoutAction::CycleTheme));
     y += row_h + 4.0 * s;
 
+    // 2-column customization row: Accent Override | Panel Radius Override
+    let half_w = (content_w - 6.0 * s) * 0.5;
+    let r_acc = RectF { x: pad, y, w: half_w, h: row_h };
+    draw_value_row(
+        pixmap,
+        renderer,
+        r_acc,
+        "Акцент",
+        config.accent_override.label_uk(),
+        palette,
+        s,
+        hover_action == Some(&FlyoutAction::CycleAccent),
+    );
+    layout.buttons.push((r_acc, FlyoutAction::CycleAccent));
+
+    let r_rad = RectF { x: pad + half_w + 6.0 * s, y, w: half_w, h: row_h };
+    draw_value_row(
+        pixmap,
+        renderer,
+        r_rad,
+        "Кути",
+        config.radius_override.label_uk(),
+        palette,
+        s,
+        hover_action == Some(&FlyoutAction::CycleRadius),
+    );
+    layout.buttons.push((r_rad, FlyoutAction::CycleRadius));
+    y += row_h + 4.0 * s;
+
     let r_mode = RectF { x: pad, y, w: content_w, h: row_h };
     draw_value_row(
         pixmap,
@@ -1150,12 +1181,13 @@ fn render_style_picker(
         Some(FlyoutAction::SelectStylePreset(p)) => *p,
         _ => config.style_preset,
     };
-    let prev_pal = ThemePalette::resolve_preset(config.theme_mode, preview_preset);
+    let prev_pal = ThemePalette::resolve_preset(config.theme_mode, preview_preset)
+        .with_accent(config.accent_override);
     let prev_icons = IconStyle::from_preset(preview_preset);
-    let prev_r = (preview_preset.panel_radius() * 0.85).max(2.0) * s;
+    let prev_r = (ThemePalette::effective_panel_radius(preview_preset, config.radius_override) * 0.85).max(2.0) * s;
 
-    // 1. REAL LIVE LAYOUT PREVIEW CARD (renders the actual layout of the hovered/active style!)
-    let prev_h = 192.0 * s;
+    // 1. REAL LIVE PREVIEW CARD (Taskbar Pill + Actual Flyout Layout + Quick Dark/Light toggle!)
+    let prev_h = 234.0 * s;
     fill_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, prev_pal.bg);
     stroke_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, 1.2 * s, prev_pal.border);
     if matches!(preview_preset, StylePreset::Signature) {
@@ -1165,31 +1197,79 @@ fn render_style_picker(
     let px = pad + 10.0 * s;
     let pw = content_w - 20.0 * s;
 
-    // Mini preview header: logo + preset label + live style-matched icons (Pin, Refresh, Settings)
+    // Mini preview header: logo + preset label + Theme toggle chip + 3 style-matched icons
     renderer.draw_logo(pixmap, px.round() as i32, (y + 8.0 * s).round() as i32, (14.0 * s).round() as u32, prev_pal.is_dark);
-    let prev_title = format!("Прев'ю · {}", preview_preset.label());
+    let prev_title = preview_preset.label();
     if preview_preset == StylePreset::Paper {
-        renderer.draw_serif(pixmap, &prev_title, px + 20.0 * s, y + 8.5 * s, 12.0 * s, prev_pal.text_primary, true);
+        renderer.draw_serif(pixmap, prev_title, px + 20.0 * s, y + 8.0 * s, 12.2 * s, prev_pal.text_primary, true);
     } else if matches!(preview_preset, StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument) {
-        renderer.draw_mono(pixmap, &prev_title, px + 20.0 * s, y + 9.0 * s, 11.5 * s, prev_pal.text_primary);
+        renderer.draw_mono_bold(pixmap, prev_title, px + 20.0 * s, y + 8.5 * s, 11.8 * s, prev_pal.text_primary);
     } else {
-        renderer.draw_text(pixmap, &prev_title, px + 20.0 * s, y + 8.5 * s, 12.0 * s, prev_pal.text_primary, true);
+        renderer.draw_text(pixmap, prev_title, px + 20.0 * s, y + 8.0 * s, 12.2 * s, prev_pal.text_primary, true);
     }
-    for (idx, ic) in [VectorIcon::Pin, VectorIcon::Refresh, VectorIcon::Settings].iter().enumerate() {
-        let icx = px + pw - (2 - idx) as f32 * 22.0 * s - 8.0 * s;
-        renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 15.0 * s, 13.5 * s, prev_pal.text_secondary, 0.0, false);
-    }
-    stroke_line(pixmap, px, y + 29.0 * s, px + pw, y + 29.0 * s, 1.0, prev_pal.border_subtle);
 
-    // Render the ACTUAL layout of `preview_preset` inside the preview box!
+    // Quick Dark/Light toggle button inside preview header
+    let theme_chip_txt = if prev_pal.is_dark { "Темна" } else { "Світла" };
+    let tcw = renderer.measure_text(theme_chip_txt, 10.0 * s, true) + 12.0 * s;
+    let tc_rect = RectF {
+        x: px + pw - 68.0 * s - tcw,
+        y: y + 6.5 * s,
+        w: tcw,
+        h: 17.0 * s,
+    };
+    let tc_hov = hover_action == Some(&FlyoutAction::CycleTheme);
+    fill_rounded_rect(pixmap, tc_rect.x, tc_rect.y, tc_rect.w, tc_rect.h, radius::XS * s, if tc_hov { prev_pal.hover } else { prev_pal.badge_bg });
+    renderer.draw_text(pixmap, theme_chip_txt, tc_rect.x + 6.0 * s, tc_rect.y + 2.5 * s, 10.0 * s, prev_pal.text_secondary, true);
+    layout.buttons.push((tc_rect, FlyoutAction::CycleTheme));
+
+    for (idx, ic) in [VectorIcon::Pin, VectorIcon::Refresh, VectorIcon::Settings].iter().enumerate() {
+        let icx = px + pw - (2 - idx) as f32 * 20.0 * s - 8.0 * s;
+        renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 15.0 * s, 13.0 * s, prev_pal.text_secondary, 0.0, false);
+    }
+    stroke_line(pixmap, px, y + 28.0 * s, px + pw, y + 28.0 * s, 1.0, prev_pal.border_subtle);
+
+    // 1A. Real Taskbar Pill preview strip (like Design Lab!)
+    let tb_strip_y = y + 32.0 * s;
+    let tb_strip_h = 34.0 * s;
+    let tb_bg = if prev_pal.is_dark { Color::from_rgba8(0x0D, 0x0F, 0x12, 230) } else { Color::from_rgba8(0xE6, 0xE9, 0xEE, 230) };
+    fill_rounded_rect(pixmap, px, tb_strip_y, pw, tb_strip_h, 6.0 * s, tb_bg);
+    let tb_demo = make_preview_quotas(true);
+    let tb_s = s * 0.82;
+    let tb_w_dip = crate::ui::taskbar::measure_pill_width_dip(renderer, &tb_demo, config.display_mode, preview_preset);
+    let tb_w_px = (tb_w_dip * tb_s).round().min(pw - 8.0 * s).max(40.0) as u32;
+    let tb_h_px = (32.0 * tb_s).round().max(20.0) as u32;
+    if let Some(tb_pm) = crate::ui::taskbar::render_taskbar_pixmap(
+        renderer,
+        &tb_demo,
+        config.display_mode,
+        preview_preset,
+        !prev_pal.is_dark,
+        crate::ui::taskbar::PillInteraction::Idle,
+        tb_w_px,
+        tb_h_px,
+        tb_s,
+    ) {
+        let ox = px + (pw - tb_w_px as f32) * 0.5;
+        let oy = tb_strip_y + (tb_strip_h - tb_h_px as f32) * 0.5;
+        pixmap.draw_pixmap(
+            ox.round() as i32,
+            oy.round() as i32,
+            tb_pm.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+
+    // 1B. Real Flyout Layout preview below taskbar strip
     let two_prov = matches!(
         preview_preset.layout_kind(),
-        LayoutKind::Terminal | LayoutKind::Orbit | LayoutKind::Instrument | LayoutKind::Swiss
+        LayoutKind::Terminal | LayoutKind::Orbit | LayoutKind::Instrument | LayoutKind::Swiss | LayoutKind::Modular
     );
     let demo_quotas = make_preview_quotas(two_prov);
     let body_dip = layouts::measure_overview_body_dip(&demo_quotas, preview_preset);
-    let avail_dip = 156.0_f32;
-    let body_y = y + 33.0 * s + ((avail_dip - body_dip).max(0.0) * 0.45) * s;
+    let avail_dip = 160.0_f32;
+    let body_y = tb_strip_y + tb_strip_h + 6.0 * s + ((avail_dip - body_dip).max(0.0) * 0.35) * s;
     let mut dummy_layout = FlyoutLayout::default();
     layouts::render_providers_layout(
         pixmap,
@@ -1202,7 +1282,7 @@ fn render_style_picker(
         px,
         body_y,
         pw,
-        s,
+        s * 0.94,
     );
 
     y += prev_h + 10.0 * s;
@@ -1543,7 +1623,8 @@ pub mod win {
         refresh_angle: f32,
         slide_offset_y: i32,
     ) -> (Option<(tiny_skia::Pixmap, i32, i32)>, FlyoutLayout) {
-        let palette = ThemePalette::resolve_preset(config.theme_mode, config.style_preset);
+        let palette = ThemePalette::resolve_preset(config.theme_mode, config.style_preset)
+            .with_accent(config.accent_override);
         let (pixmap_opt, layout) = render_flyout_pixmap_animated(
             renderer,
             quotas,

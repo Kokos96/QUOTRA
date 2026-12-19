@@ -676,11 +676,38 @@ mod win_app {
             }
             FlyoutAction::CycleTheme => {
                 APP.with(|cell| {
-                    if let Some(app) = cell.borrow_mut().as_mut() {
-                        app.config.cycle_theme_mode();
-                        app.config.save();
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.cycle_theme_mode();
+                            app.config.save();
+                        }
                     }
                 });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::CycleAccent => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.accent_override = app.config.accent_override.next();
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::CycleRadius => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.radius_override = app.config.radius_override.next();
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
                 redraw_flyout();
             }
             FlyoutAction::CycleDisplayMode => {
@@ -1077,6 +1104,8 @@ mod qa_render_tests {
             ("overview_paper_dark.png", crate::ui::theme::StylePreset::Paper, crate::ui::theme::ThemeMode::Dark),
             ("overview_capsule_dark.png", crate::ui::theme::StylePreset::Capsule, crate::ui::theme::ThemeMode::Dark),
             ("overview_hud_dark.png", crate::ui::theme::StylePreset::Hud, crate::ui::theme::ThemeMode::Dark),
+            ("overview_signal_dark.png", crate::ui::theme::StylePreset::Signal, crate::ui::theme::ThemeMode::Dark),
+            ("overview_modular_dark.png", crate::ui::theme::StylePreset::Modular, crate::ui::theme::ThemeMode::Dark),
         ] {
             let mut c = cfg.clone();
             c.style_preset = preset;

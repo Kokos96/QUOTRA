@@ -36,6 +36,70 @@ impl DisplayMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AccentOverride {
+    #[default]
+    Auto,
+    Emerald,
+    Cyan,
+    Indigo,
+    Amber,
+    Mono,
+}
+
+impl AccentOverride {
+    pub fn label_uk(&self) -> &'static str {
+        match self {
+            Self::Auto => "За стилем",
+            Self::Emerald => "Смарагд",
+            Self::Cyan => "Ціан",
+            Self::Indigo => "Індиго",
+            Self::Amber => "Бурштин",
+            Self::Mono => "Монохром",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Auto => Self::Emerald,
+            Self::Emerald => Self::Cyan,
+            Self::Cyan => Self::Indigo,
+            Self::Indigo => Self::Amber,
+            Self::Amber => Self::Mono,
+            Self::Mono => Self::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RadiusOverride {
+    #[default]
+    Auto,
+    Sharp,
+    Medium,
+    Round,
+}
+
+impl RadiusOverride {
+    pub fn label_uk(&self) -> &'static str {
+        match self {
+            Self::Auto => "За стилем",
+            Self::Sharp => "Гострі",
+            Self::Medium => "Середні",
+            Self::Round => "Округлі",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Auto => Self::Sharp,
+            Self::Sharp => Self::Medium,
+            Self::Medium => Self::Round,
+            Self::Round => Self::Auto,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -44,6 +108,10 @@ pub struct AppConfig {
     pub theme_mode: ThemeMode,
     #[serde(default)]
     pub style_preset: StylePreset,
+    #[serde(default)]
+    pub accent_override: AccentOverride,
+    #[serde(default)]
+    pub radius_override: RadiusOverride,
     #[serde(default = "default_refresh_secs")]
     pub refresh_interval_secs: u64,
     #[serde(default)]
@@ -70,6 +138,8 @@ impl Default for AppConfig {
             display_mode: DisplayMode::Detailed,
             theme_mode: ThemeMode::System,
             style_preset: StylePreset::Fluent,
+            accent_override: AccentOverride::Auto,
+            radius_override: RadiusOverride::Auto,
             refresh_interval_secs: default_refresh_secs(),
             x_offset: 0,
             autostart: false,

@@ -58,8 +58,10 @@ pub enum LayoutKind {
     Swiss,
     Monolith,
     Terminal,
+    Hud,
     Bento,
     Signal,
+    Modular,
     Dot,
     Horizon,
 }
@@ -150,9 +152,11 @@ impl StylePreset {
             Self::Instrument => LayoutKind::Instrument,
             Self::Swiss => LayoutKind::Swiss,
             Self::Monolith => LayoutKind::Monolith,
-            Self::Terminal | Self::Hud => LayoutKind::Terminal,
-            Self::Bento | Self::QuotraPro | Self::Modular => LayoutKind::Bento,
+            Self::Terminal => LayoutKind::Terminal,
+            Self::Hud => LayoutKind::Hud,
+            Self::Bento | Self::QuotraPro => LayoutKind::Bento,
             Self::Signal => LayoutKind::Signal,
+            Self::Modular => LayoutKind::Modular,
             Self::Dot => LayoutKind::Dot,
             Self::Horizon => LayoutKind::Horizon,
             Self::Fluent | Self::Liquid | Self::Graphite | Self::Island | Self::Paper | Self::Capsule | Self::Ambient => LayoutKind::Fluent,
@@ -497,6 +501,62 @@ impl ThemePalette {
             StylePreset::Signature | StylePreset::Capsule | StylePreset::Ambient => {}
         }
         p
+    }
+
+    pub fn with_accent(mut self, accent: crate::config::AccentOverride) -> Self {
+        use crate::config::AccentOverride;
+        match accent {
+            AccentOverride::Auto => {}
+            AccentOverride::Emerald => {
+                self.success = if self.is_dark {
+                    Color::from_rgba8(0x4A, 0xDE, 0x80, 255)
+                } else {
+                    Color::from_rgba8(0x16, 0x80, 0x43, 255)
+                };
+            }
+            AccentOverride::Cyan => {
+                self.success = if self.is_dark {
+                    Color::from_rgba8(0x29, 0xD3, 0xE6, 255)
+                } else {
+                    Color::from_rgba8(0x0B, 0x72, 0x85, 255)
+                };
+            }
+            AccentOverride::Indigo => {
+                self.success = if self.is_dark {
+                    Color::from_rgba8(0x7C, 0xA7, 0xFF, 255)
+                } else {
+                    Color::from_rgba8(0x3B, 0x5B, 0xDB, 255)
+                };
+            }
+            AccentOverride::Amber => {
+                self.success = if self.is_dark {
+                    Color::from_rgba8(0xFF, 0x8C, 0x3A, 255)
+                } else {
+                    Color::from_rgba8(0xC8, 0x56, 0x0A, 255)
+                };
+            }
+            AccentOverride::Mono => {
+                self.success = if self.is_dark {
+                    Color::from_rgba8(0xF4, 0xF4, 0xF5, 255)
+                } else {
+                    Color::from_rgba8(0x18, 0x18, 0x1B, 255)
+                };
+            }
+        }
+        self
+    }
+
+    pub fn effective_panel_radius(
+        preset: StylePreset,
+        r_ov: crate::config::RadiusOverride,
+    ) -> f32 {
+        use crate::config::RadiusOverride;
+        match r_ov {
+            RadiusOverride::Auto => preset.panel_radius(),
+            RadiusOverride::Sharp => 2.0,
+            RadiusOverride::Medium => 10.0,
+            RadiusOverride::Round => 18.0,
+        }
     }
 
     pub fn level_color(&self, level: QuotaLevel) -> Color {
