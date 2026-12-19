@@ -117,6 +117,7 @@ pub struct Renderer {
     pub font_regular: Option<FontArc>,
     pub font_semibold: Option<FontArc>,
     pub font_mono: Option<FontArc>,
+    pub font_mono_bold: Option<FontArc>,
     pub font_serif: Option<FontArc>,
     pub font_serif_bold: Option<FontArc>,
     pub font_fluent_icons: Option<FontArc>,
@@ -137,9 +138,10 @@ impl Renderer {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]);
         let semibold = load_system_font(&[
-            "C:\\Windows\\Fonts\\seguisb.ttf",
             "C:\\Windows\\Fonts\\segoeuib.ttf",
+            "C:\\Windows\\Fonts\\seguisb.ttf",
             "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/mnt/c/Windows/Fonts/segoeuib.ttf",
             "/mnt/c/Windows/Fonts/seguisb.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         ])
@@ -153,6 +155,15 @@ impl Renderer {
             "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         ])
         .or_else(|| regular.clone());
+
+        let mono_bold = load_system_font(&[
+            "C:\\Windows\\Fonts\\consolab.ttf",
+            "C:\\Windows\\Fonts\\consola.ttf",
+            "/mnt/c/Windows/Fonts/consolab.ttf",
+            "/mnt/c/Windows/Fonts/consola.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        ])
+        .or_else(|| mono.clone());
 
         let serif = load_system_font(&[
             "C:\\Windows\\Fonts\\georgia.ttf",
@@ -181,6 +192,7 @@ impl Renderer {
             font_regular: regular,
             font_semibold: semibold,
             font_mono: mono,
+            font_mono_bold: mono_bold,
             font_serif: serif,
             font_serif_bold: serif_bold,
             font_fluent_icons: fluent_icons,
@@ -250,6 +262,69 @@ impl Renderer {
     pub fn measure_mono(&self, text: &str, size: f32) -> f32 {
         let Some(font) = self.font_mono.as_ref() else {
             return self.measure_text(text, size, false);
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
+    }
+
+    pub fn draw_mono_bold(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+    ) {
+        let Some(font) = self.font_mono_bold.as_ref().or(self.font_mono.as_ref()) else {
+            self.draw_text(pixmap, text, x, y, size, color, true);
+            return;
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        let ascent = scaled.ascent();
+        let mut caret_x = x;
+        let baseline_y = y + ascent;
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        for ch in text.chars() {
+            let id = scaled.glyph_id(ch);
+            let glyph = id.with_scale_and_position(
+                PxScale::from(size),
+                ab_glyph::point(caret_x, baseline_y),
+            );
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, v| {
+                    let cov = (v * ca).clamp(0.0, 1.0);
+                    if cov <= 0.004 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    let inv = 1.0 - cov;
+                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                });
+            }
+            caret_x += scaled.h_advance(id);
+        }
+    }
+
+    pub fn measure_mono_bold(&self, text: &str, size: f32) -> f32 {
+        let Some(font) = self.font_mono_bold.as_ref().or(self.font_mono.as_ref()) else {
+            return self.measure_text(text, size, true);
         };
         let scaled = font.as_scaled(PxScale::from(size));
         text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
@@ -412,7 +487,7 @@ impl Renderer {
                 (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Back) => '\u{E72B}',
 
                 (IconStyle::Orbit, VectorIcon::Pin) => {
-                    if active { '\u{E840}' } else { '\u{E7C8}' }
+                    if active { '\u{E841}' } else { '\u{E840}' }
                 }
                 (IconStyle::Orbit, VectorIcon::Refresh) => '\u{E895}',
                 (IconStyle::Orbit, VectorIcon::Settings) => '\u{E713}',
