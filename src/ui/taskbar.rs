@@ -43,7 +43,7 @@ fn draw_styled_tb_text(
         preset,
         StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument
     ) {
-        renderer.draw_mono(pixmap, text, x, y + 1.0, size * 0.92, color);
+        renderer.draw_mono_bold(pixmap, text, x, y + 0.8, size * 0.96, color);
     } else {
         renderer.draw_text(pixmap, text, x, y, size, color, true);
     }
@@ -56,7 +56,7 @@ fn measure_styled_tb_text(renderer: &Renderer, preset: StylePreset, text: &str, 
         preset,
         StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument
     ) {
-        renderer.measure_mono(text, size * 0.92)
+        renderer.measure_mono_bold(text, size * 0.96)
     } else {
         renderer.measure_text(text, size, true)
     }
@@ -98,7 +98,7 @@ pub fn measure_pill_width_dip(
                 }
                 let pct_txt = format_provider_pct(q);
                 match preset {
-                    StylePreset::Terminal | StylePreset::Hud => {
+                    StylePreset::Terminal => {
                         let chunk = format!("{}:{}", q.short_name, pct_txt);
                         w += measure_styled_tb_text(renderer, preset, &chunk, font_size);
                     }
@@ -216,7 +216,7 @@ pub fn render_taskbar_pixmap(
             let col = palette.level_color(level);
             let min_pct = quotas
                 .iter()
-                .filter_map(|q| q.most_critical_window().map(|w| w.remaining_percent))
+                .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
                 .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
             let frac = min_pct.unwrap_or(0.0) / 100.0;
 
@@ -286,9 +286,9 @@ pub fn render_taskbar_pixmap(
                         }
                     }
 
-                    let p_opt = q.most_critical_window().map(|w| w.remaining_percent);
+                    let p_opt = q.windows.first().map(|w| w.remaining_percent);
                     let frac = p_opt.unwrap_or(0.0) / 100.0;
-                    let level = q.level();
+                    let level = QuotaLevel::from_remaining(p_opt);
                     let col = palette.level_color(level);
                     let txt_col = if p_opt.is_none() {
                         palette.text_muted
@@ -302,9 +302,9 @@ pub fn render_taskbar_pixmap(
                     let pct_txt = format_provider_pct(q);
 
                     match preset {
-                        StylePreset::Terminal | StylePreset::Hud => {
+                        StylePreset::Terminal => {
                             let chunk = format!("{}:{}", q.short_name, pct_txt);
-                            let c = if level == QuotaLevel::Normal { palette.success } else { txt_col };
+                            let c = if level == QuotaLevel::Normal { palette.text_primary } else { txt_col };
                             draw_styled_tb_text(renderer, &mut pixmap, preset, &chunk, cx, text_y, font_size, c);
                             cx += measure_styled_tb_text(renderer, preset, &chunk, font_size);
                         }
@@ -385,7 +385,7 @@ pub fn render_taskbar_pixmap(
 }
 
 fn format_provider_pct(q: &QuotaInfo) -> String {
-    match q.most_critical_window() {
+    match q.windows.first() {
         Some(w) => format!("{:.0}%", w.remaining_percent),
         None => "—".to_string(),
     }
@@ -394,7 +394,7 @@ fn format_provider_pct(q: &QuotaInfo) -> String {
 fn overall_level(quotas: &[QuotaInfo]) -> QuotaLevel {
     let min_pct = quotas
         .iter()
-        .filter_map(|q| q.most_critical_window().map(|w| w.remaining_percent))
+        .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
         .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
     QuotaLevel::from_remaining(min_pct)
 }
@@ -402,7 +402,7 @@ fn overall_level(quotas: &[QuotaInfo]) -> QuotaLevel {
 fn build_compact_text(quotas: &[QuotaInfo]) -> String {
     let min_pct = quotas
         .iter()
-        .filter_map(|q| q.most_critical_window().map(|w| w.remaining_percent))
+        .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
         .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
     match min_pct {
         Some(v) => format!("{:.0}%", v),
