@@ -1,3 +1,4 @@
+use crate::i18n::Lang;
 use crate::providers::QuotaInfo;
 use crate::ui::theme::{StylePreset, ThemeMode};
 use directories::BaseDirs;
@@ -112,6 +113,18 @@ pub struct AppConfig {
     pub accent_override: AccentOverride,
     #[serde(default)]
     pub radius_override: RadiusOverride,
+    #[serde(default)]
+    pub language: Lang,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub hotkey_enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_codex: bool,
+    #[serde(default = "default_true")]
+    pub show_antigravity: bool,
+    #[serde(default)]
+    pub swap_providers: bool,
     #[serde(default = "default_refresh_secs")]
     pub refresh_interval_secs: u64,
     #[serde(default)]
@@ -140,6 +153,12 @@ impl Default for AppConfig {
             style_preset: StylePreset::Fluent,
             accent_override: AccentOverride::Auto,
             radius_override: RadiusOverride::Auto,
+            language: Lang::Uk,
+            notifications_enabled: true,
+            hotkey_enabled: true,
+            show_codex: true,
+            show_antigravity: true,
+            swap_providers: false,
             refresh_interval_secs: default_refresh_secs(),
             x_offset: 0,
             autostart: false,
@@ -151,10 +170,46 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn data_dir() -> Option<PathBuf> {
+        // Portable mode: if `quotra.portable` exists next to quotra.exe, store config/cache/history locally!
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                if parent.join("quotra.portable").exists() {
+                    let pdir = parent.join("quotra_data");
+                    let _ = std::fs::create_dir_all(&pdir);
+                    return Some(pdir);
+                }
+            }
+        }
         let base = BaseDirs::new()?;
         let dir = base.data_local_dir().join("QUOTRA");
         let _ = std::fs::create_dir_all(&dir);
         Some(dir)
+    }
+
+    pub fn export_backup(&self) -> Option<PathBuf> {
+        let dir = directories::UserDirs::new()
+            .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
+            .or_else(Self::data_dir)?;
+        let path = dir.join("quotra-config-backup.json");
+        let json = serde_json::to_string_pretty(self).ok()?;
+        std::fs::write(&path, json).ok()?;
+        Some(path)
+    }
+
+    pub fn filter_and_order_quotas(&self, raw: &[QuotaInfo]) -> Vec<QuotaInfo> {
+        let mut out: Vec<QuotaInfo> = raw
+            .iter()
+            .filter(|q| match q.id.as_str() {
+                "codex" => self.show_codex,
+                "antigravity" => self.show_antigravity,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        if self.swap_providers && out.len() >= 2 {
+            out.reverse();
+        }
+        out
     }
 
     pub fn load() -> Self {
