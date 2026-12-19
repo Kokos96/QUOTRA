@@ -38,14 +38,14 @@ fn draw_styled_tb_text(
     color: Color,
 ) {
     if preset == StylePreset::Paper {
-        renderer.draw_serif(pixmap, text, x, y, size, color, true);
+        renderer.draw_serif(pixmap, text, x, y, size, color, false);
     } else if matches!(
         preset,
         StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument
     ) {
-        renderer.draw_mono_bold(pixmap, text, x, y + 0.8, size * 0.96, color);
+        renderer.draw_mono_clean(pixmap, text, x, y + 0.8, size * 0.94, color);
     } else {
-        renderer.draw_text(pixmap, text, x, y, size, color, true);
+        renderer.draw_text_clean(pixmap, text, x, y, size, color, true);
     }
 }
 

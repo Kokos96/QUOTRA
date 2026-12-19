@@ -623,6 +623,126 @@ impl Renderer {
         }
     }
 
+    pub fn draw_mono_clean(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+    ) {
+        let Some(font) = self.font_mono_bold.as_ref().or(self.font_mono.as_ref()) else {
+            self.draw_text_clean(pixmap, text, x, y, size, color, true);
+            return;
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        let ascent = scaled.ascent();
+        let mut caret_x = x;
+        let baseline_y = y + ascent;
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        for ch in text.chars() {
+            let id = scaled.glyph_id(ch);
+            let glyph = id.with_scale_and_position(
+                PxScale::from(size),
+                ab_glyph::point(caret_x, baseline_y),
+            );
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, v| {
+                    let cov = (v * ca).clamp(0.0, 1.0);
+                    if cov <= 0.004 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    let inv = 1.0 - cov;
+                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                });
+            }
+            caret_x += scaled.h_advance(id);
+        }
+    }
+
+    pub fn draw_text_clean(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        bold: bool,
+    ) {
+        let font = if bold {
+            self.font_semibold.as_ref()
+        } else {
+            self.font_regular.as_ref()
+        };
+        let Some(font) = font else {
+            return;
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        let ascent = scaled.ascent();
+        let mut caret_x = x;
+        let baseline_y = y + ascent;
+        let mut prev = None;
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        for ch in text.chars() {
+            let id = scaled.glyph_id(ch);
+            if let Some(p) = prev {
+                caret_x += scaled.kern(p, id);
+            }
+            let glyph = id.with_scale_and_position(
+                PxScale::from(size),
+                ab_glyph::point(caret_x, baseline_y),
+            );
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, v| {
+                    let cov = (v * ca).clamp(0.0, 1.0);
+                    if cov <= 0.004 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    let inv = 1.0 - cov;
+                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                });
+            }
+            caret_x += scaled.h_advance(id);
+            prev = Some(id);
+        }
+    }
+
     pub fn draw_text_ellipsis(
         &self,
         pixmap: &mut Pixmap,
