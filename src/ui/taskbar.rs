@@ -161,8 +161,8 @@ pub fn render_taskbar_pixmap(
             if light_taskbar { Color::from_rgba8(0xEC, 0xEE, 0xF2, 235) } else { Color::from_rgba8(0x0B, 0x0C, 0x0F, 240) },
             Some(palette.border),
         ),
-        StylePreset::Terminal | StylePreset::Hud => (
-            if light_taskbar { Color::from_rgba8(0xF6, 0xF8, 0xFA, 215) } else { Color::from_rgba8(0x0C, 0x10, 0x14, 220) },
+        StylePreset::Hud => (
+            if light_taskbar { Color::from_rgba8(0xF1, 0xF6, 0xF9, 220) } else { Color::from_rgba8(0x0D, 0x13, 0x19, 225) },
             Some(if interaction == PillInteraction::Idle { palette.border } else { palette.success }),
         ),
         StylePreset::Capsule => (
@@ -275,6 +275,14 @@ pub fn render_taskbar_pixmap(
                     if idx > 0 {
                         if preset == StylePreset::Capsule {
                             cx += 8.0 * s;
+                        } else if preset == StylePreset::Terminal {
+                            let bar_col = if light_taskbar {
+                                Color::from_rgba8(0, 0, 0, 110)
+                            } else {
+                                Color::from_rgba8(255, 255, 255, 110)
+                            };
+                            fill_rounded_rect(&mut pixmap, cx + 5.0 * s, hf * 0.24, 1.6 * s, hf * 0.52, 0.5, bar_col);
+                            cx += 12.0 * s;
                         } else {
                             let div_color = if light_taskbar {
                                 Color::from_rgba8(0, 0, 0, 38)

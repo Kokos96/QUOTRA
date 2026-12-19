@@ -319,8 +319,8 @@ fn render_header(
                 renderer.draw_serif(pixmap, "QUOTRA", title_x, 14.5 * s, 16.0 * s, palette.text_primary, true);
                 renderer.measure_serif("QUOTRA", 16.0 * s, true)
             } else if matches!(preset, StylePreset::Terminal | StylePreset::Hud | StylePreset::Dot | StylePreset::Instrument) {
-                renderer.draw_mono(pixmap, "QUOTRA", title_x, 15.5 * s, 15.5 * s, palette.text_primary);
-                renderer.measure_mono("QUOTRA", 15.5 * s)
+                renderer.draw_mono_bold(pixmap, "QUOTRA", title_x, 15.0 * s, 16.0 * s, palette.text_primary);
+                renderer.measure_mono_bold("QUOTRA", 16.0 * s)
             } else {
                 renderer.draw_text(pixmap, "QUOTRA", title_x, 14.5 * s, 16.0 * s, palette.text_primary, true);
                 renderer.measure_text("QUOTRA", 16.0 * s, true)
