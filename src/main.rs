@@ -1046,6 +1046,57 @@ mod qa_render_tests {
             pm.save_png(out_dir.join(file)).expect("save png");
         }
 
+        // Render distinct Design Lab layout styles (Terminal, Orbit, Instrument Light, Swiss, Monolith, Bento)
+        let mut quotas_dual = sample_quotas(73.0);
+        quotas_dual[1].status = AvailabilityStatus::Connected;
+        quotas_dual[1].plan = Some("Pro".into());
+        quotas_dual[1].windows = vec![
+            QuotaWindow {
+                id: "5h".into(),
+                label: "Gemini · 5г".into(),
+                remaining_percent: 81.0,
+                used_percent: 19.0,
+                reset_at: Some(Utc::now() + Duration::minutes(222)),
+            },
+            QuotaWindow {
+                id: "wk".into(),
+                label: "Gemini · Тиждень".into(),
+                remaining_percent: 26.0,
+                used_percent: 74.0,
+                reset_at: Some(Utc::now() + Duration::hours(59)),
+            },
+        ];
+
+        for (file, preset, mode) in [
+            ("overview_terminal_dark.png", crate::ui::theme::StylePreset::Terminal, crate::ui::theme::ThemeMode::Dark),
+            ("overview_orbit_dark.png", crate::ui::theme::StylePreset::Orbit, crate::ui::theme::ThemeMode::Dark),
+            ("overview_instrument_light.png", crate::ui::theme::StylePreset::Instrument, crate::ui::theme::ThemeMode::Light),
+            ("overview_swiss_dark.png", crate::ui::theme::StylePreset::Swiss, crate::ui::theme::ThemeMode::Dark),
+            ("overview_bento_dark.png", crate::ui::theme::StylePreset::Bento, crate::ui::theme::ThemeMode::Dark),
+            ("overview_dot_dark.png", crate::ui::theme::StylePreset::Dot, crate::ui::theme::ThemeMode::Dark),
+        ] {
+            let mut c = cfg.clone();
+            c.style_preset = preset;
+            c.theme_mode = mode;
+            let pal = ThemePalette::resolve_preset(mode, preset);
+            let (pm, layout) = render_flyout_pixmap(&renderer, &quotas_dual, &hist, &c, &pal, &FlyoutView::Overview, false, None, 1.5);
+            let pm = pm.expect("styled overview pixmap");
+            assert!(layout.width > 300 && layout.height > 150);
+            pm.save_png(out_dir.join(file)).expect("save styled png");
+        }
+
+        // Style Picker hovering Terminal (verifies live real-layout preview!)
+        {
+            let mut c = cfg.clone();
+            c.theme_mode = crate::ui::theme::ThemeMode::Dark;
+            let pal = ThemePalette::resolve_preset(c.theme_mode, c.style_preset);
+            let hov = crate::ui::flyout::FlyoutAction::SelectStylePreset(crate::ui::theme::StylePreset::Terminal);
+            let (pm, _) = render_flyout_pixmap(&renderer, &quotas_dual, &hist, &c, &pal, &FlyoutView::StylePicker(1), false, Some(&hov), 1.5);
+            pm.expect("style picker hover pixmap")
+                .save_png(out_dir.join("style_picker_terminal_preview.png"))
+                .expect("save picker hover png");
+        }
+
         // Render all 3 taskbar modes on dark taskbar
         for (name, mode) in [
             ("taskbar_minimal.png", DisplayMode::Minimal),

@@ -1,12 +1,13 @@
 use crate::config::AppConfig;
 use crate::history::UsageHistory;
-use crate::providers::QuotaInfo;
+use crate::providers::{AvailabilityStatus, QuotaInfo, QuotaWindow};
+use crate::ui::layouts;
 use crate::ui::render::{
     draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset, format_reset_time,
-    stroke_line, stroke_rounded_rect, IconStyle, ProviderIcon, RectF, Renderer, VectorIcon,
+    stroke_line, stroke_rounded_rect, IconStyle, RectF, Renderer, VectorIcon,
 };
-use crate::ui::theme::{radius, space, BarKind, QuotaLevel, StylePreset, ThemeMode, ThemePalette};
-use chrono::Local;
+use crate::ui::theme::{radius, space, LayoutKind, QuotaLevel, StylePreset, ThemeMode, ThemePalette};
+use chrono::{Duration, Local, Utc};
 use tiny_skia::{Color, Pixmap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,15 +105,9 @@ pub fn render_flyout_pixmap_animated(
             if critical_alert.is_some() {
                 h += 54.0 + space::SM;
             }
-            if quotas.is_empty() {
-                h += 64.0 + space::SM;
-            } else {
-                for q in quotas {
-                    h += measure_provider_card_dip(q) + space::SM;
-                }
-            }
-            h += 38.0; // footer
-            h.clamp(180.0, 560.0)
+            h += layouts::measure_overview_body_dip(quotas, config.style_preset);
+            h += 42.0; // footer
+            h.clamp(180.0, 580.0)
         }
         FlyoutView::ProviderDetail(pid) => {
             let mut h = 58.0_f32;
@@ -130,7 +125,7 @@ pub fn render_flyout_pixmap_animated(
             h.clamp(240.0, 560.0)
         }
         FlyoutView::Settings => 442.0_f32,
-        FlyoutView::StylePicker(_) => 438.0_f32,
+        FlyoutView::StylePicker(_) => 486.0_f32,
     };
 
     let w = (width_dip * s).round() as u32;
@@ -551,212 +546,19 @@ fn render_overview(
             false,
         );
     } else {
-        for q in quotas {
-            let card_h = measure_provider_card_dip(q) * s;
-            let card_rect = RectF {
-                x: pad,
-                y,
-                w: content_w,
-                h: card_h,
-            };
-            let action = FlyoutAction::OpenProvider(q.id.clone());
-            let hovered = hover_action == Some(&action);
-
-            fill_rounded_rect(
-                pixmap,
-                pad,
-                y,
-                content_w,
-                card_h,
-                radius::MD * s,
-                if hovered { palette.hover } else { palette.surface },
-            );
-            stroke_rounded_rect(
-                pixmap,
-                pad,
-                y,
-                content_w,
-                card_h,
-                radius::MD * s,
-                1.0,
-                if hovered { palette.border } else { palette.border_subtle },
-            );
-
-            let cx = pad + 12.0 * s;
-            let cw = content_w - 24.0 * s;
-            let mut cy = y + 11.0 * s;
-
-            // Provider icon + name + Plan badge
-            let p_icon_sz = 16.0 * s;
-            renderer.draw_provider_brand(
-                pixmap,
-                ProviderIcon::from_id(&q.id),
-                cx + p_icon_sz * 0.5,
-                cy + 9.0 * s,
-                p_icon_sz,
-                palette.text_primary,
-            );
-            let name_x = cx + p_icon_sz + 7.0 * s;
-            renderer.draw_text(
-                pixmap,
-                &q.provider_name,
-                name_x,
-                cy,
-                14.5 * s,
-                palette.text_primary,
-                true,
-            );
-            let mut bx = name_x + renderer.measure_text(&q.provider_name, 14.5 * s, true) + 7.0 * s;
-
-            if let Some(plan) = &q.plan {
-                let pw = renderer.measure_text(plan, 10.5 * s, true) + 10.0 * s;
-                fill_rounded_rect(
-                    pixmap,
-                    bx,
-                    cy + 2.0 * s,
-                    pw,
-                    16.0 * s,
-                    radius::XS * s,
-                    palette.badge_bg,
-                );
-                renderer.draw_text(
-                    pixmap,
-                    plan,
-                    bx + 5.0 * s,
-                    cy + 3.0 * s,
-                    10.5 * s,
-                    palette.text_secondary,
-                    true,
-                );
-                bx += pw + 6.0 * s;
-            }
-            let _ = bx;
-
-            // Right side: Availability status + chevron
-            let chev_cx = cx + cw - 5.0 * s;
-            draw_vector_icon(
-                pixmap,
-                VectorIcon::ChevronRight,
-                chev_cx,
-                cy + 9.0 * s,
-                11.0 * s,
-                palette.text_muted,
-            );
-            let status_str = q.status.label_uk();
-            let sw = renderer.measure_text(status_str, 11.0 * s, false);
-            let status_x = chev_cx - 12.0 * s - sw;
-            let status_color = if q.status.is_problem() {
-                palette.critical
-            } else if q.status == crate::providers::AvailabilityStatus::Stale {
-                palette.warning
-            } else if q.status.has_fresh_data() {
-                palette.success
-            } else {
-                palette.text_muted
-            };
-            fill_circle(pixmap, status_x - 6.5 * s, cy + 9.0 * s, 2.5 * s, status_color);
-            renderer.draw_text(
-                pixmap,
-                status_str,
-                status_x,
-                cy + 2.5 * s,
-                11.0 * s,
-                palette.text_muted,
-                false,
-            );
-
-            cy += 27.0 * s;
-
-            if q.windows.is_empty() {
-                let note = q.status_note.as_deref().unwrap_or("Дані про квоти недоступні");
-                renderer.draw_text_ellipsis(
-                    pixmap,
-                    note,
-                    cx,
-                    cy,
-                    cw,
-                    11.5 * s,
-                    if q.status.is_problem() {
-                        palette.critical
-                    } else {
-                        palette.text_muted
-                    },
-                    false,
-                );
-            } else {
-                for (idx, win) in q.windows.iter().enumerate() {
-                    let level = QuotaLevel::from_remaining(Some(win.remaining_percent));
-                    let bar_col = palette.level_color(level);
-
-                    if idx == 0 {
-                        // Primary window with prominent percentage
-                        renderer.draw_text(
-                            pixmap,
-                            &win.label,
-                            cx,
-                            cy + 3.0 * s,
-                            12.0 * s,
-                            palette.text_secondary,
-                            false,
-                        );
-                        let pct_str = format!("{:.0}%", win.remaining_percent);
-                        let pct_w = renderer.measure_text(&pct_str, 20.0 * s, true);
-                        renderer.draw_text(
-                            pixmap,
-                            &pct_str,
-                            cx + cw - pct_w,
-                            cy - 3.5 * s,
-                            20.0 * s,
-                            palette.text_primary,
-                            true,
-                        );
-                        cy += 21.0 * s;
-                    } else {
-                        renderer.draw_text(
-                            pixmap,
-                            &win.label,
-                            cx,
-                            cy,
-                            11.5 * s,
-                            palette.text_secondary,
-                            false,
-                        );
-                        let pct_str = format!("{:.0}%", win.remaining_percent);
-                        let pct_w = renderer.measure_text(&pct_str, 13.0 * s, true);
-                        renderer.draw_text(
-                            pixmap,
-                            &pct_str,
-                            cx + cw - pct_w,
-                            cy - 1.0 * s,
-                            13.0 * s,
-                            palette.text_primary,
-                            true,
-                        );
-                        cy += 17.0 * s;
-                    }
-
-                    // Progress bar (preset-aware across all 23 styles!)
-                    let frac = (win.remaining_percent / 100.0).clamp(0.0, 1.0);
-                    draw_styled_bar(pixmap, config.style_preset.bar_kind(), cx, cy, cw, frac, bar_col, palette.track_bg, s);
-                    cy += 9.0 * s;
-
-                    let reset_str = format!("Скидання: {}", format_reset_time(win.reset_at));
-                    renderer.draw_text(
-                        pixmap,
-                        &reset_str,
-                        cx,
-                        cy,
-                        11.0 * s,
-                        palette.text_muted,
-                        false,
-                    );
-                    cy += 20.0 * s;
-                }
-            }
-
-            layout.buttons.push((card_rect, action));
-            y += card_h + space::SM * s;
-        }
+        layouts::render_providers_layout(
+            pixmap,
+            renderer,
+            quotas,
+            config.style_preset,
+            palette,
+            hover_action,
+            layout,
+            pad,
+            y,
+            content_w,
+            s,
+        );
     }
 
     // Footer
@@ -1248,71 +1050,63 @@ fn render_settings(
     layout.buttons.push((quit_rect, FlyoutAction::Quit));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_styled_bar(
-    pixmap: &mut Pixmap,
-    kind: BarKind,
-    cx: f32,
-    cy: f32,
-    cw: f32,
-    frac: f32,
-    bar_col: Color,
-    track_bg: Color,
-    s: f32,
-) {
-    match kind {
-        BarKind::DotMatrix => {
-            let dots = 20;
-            let filled = (frac * dots as f32).round() as usize;
-            let step = cw / dots as f32;
-            let dr = (2.6 * s).min(step * 0.36);
-            for i in 0..dots {
-                let col = if i < filled { bar_col } else { track_bg };
-                fill_circle(pixmap, cx + i as f32 * step + step * 0.5, cy + 2.5 * s, dr, col);
-            }
-        }
-        BarKind::Hairline => {
-            let bar_h = 2.0 * s;
-            fill_rounded_rect(pixmap, cx, cy + 1.5 * s, cw, bar_h, bar_h * 0.5, track_bg);
-            if frac > 0.005 {
-                fill_rounded_rect(pixmap, cx, cy + 1.5 * s, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
-            }
-        }
-        BarKind::Segmented => {
-            let segs = 16;
-            let filled = (frac * segs as f32).round() as usize;
-            let gap = 2.0 * s;
-            let sw = (cw - gap * (segs as f32 - 1.0)) / segs as f32;
-            for i in 0..segs {
-                let col = if i < filled { bar_col } else { track_bg };
-                fill_rounded_rect(pixmap, cx + i as f32 * (sw + gap), cy, sw, 5.2 * s, 1.0, col);
-            }
-        }
-        BarKind::SharpBlock => {
-            let bar_h = 5.0 * s;
-            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, 0.5, track_bg);
-            if frac > 0.005 {
-                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, 0.5, bar_col);
-            }
-        }
-        BarKind::DualTrack => {
-            let bar_h = 4.6 * s;
-            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, 2.0 * s, track_bg);
-            if frac > 0.005 {
-                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, 2.0 * s, bar_col);
-            }
-            let sub_y = cy + bar_h + 1.6 * s;
-            fill_rounded_rect(pixmap, cx, sub_y, cw, 1.6 * s, 0.8 * s, track_bg);
-            fill_rounded_rect(pixmap, cx, sub_y, (cw * (frac * 0.72)).max(2.0), 1.6 * s, 0.8 * s, bar_col);
-        }
-        BarKind::Standard => {
-            let bar_h = 5.0 * s;
-            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, bar_h * 0.5, track_bg);
-            if frac > 0.005 {
-                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
-            }
-        }
+fn make_preview_quotas(two_providers: bool) -> Vec<QuotaInfo> {
+    let now = Utc::now();
+    let mut v = vec![QuotaInfo {
+        id: "codex".to_string(),
+        provider_name: "Codex".to_string(),
+        short_name: "CDX".to_string(),
+        plan: Some("Plus".to_string()),
+        status: AvailabilityStatus::Connected,
+        status_note: None,
+        data_source: "preview".to_string(),
+        windows: vec![
+            QuotaWindow {
+                id: "5h".to_string(),
+                label: "Ліміт 5г".to_string(),
+                remaining_percent: 73.0,
+                used_percent: 27.0,
+                reset_at: Some(now + Duration::minutes(134)),
+            },
+            QuotaWindow {
+                id: "wk".to_string(),
+                label: "Тижневий ліміт".to_string(),
+                remaining_percent: 42.0,
+                used_percent: 58.0,
+                reset_at: Some(now + Duration::hours(78)),
+            },
+        ],
+        last_updated: now,
+    }];
+    if two_providers {
+        v.push(QuotaInfo {
+            id: "antigravity".to_string(),
+            provider_name: "Antigravity".to_string(),
+            short_name: "AGY".to_string(),
+            plan: Some("Pro".to_string()),
+            status: AvailabilityStatus::Connected,
+            status_note: None,
+            data_source: "preview".to_string(),
+            windows: vec![
+                QuotaWindow {
+                    id: "5h".to_string(),
+                    label: "Gemini · 5г".to_string(),
+                    remaining_percent: 81.0,
+                    used_percent: 19.0,
+                    reset_at: Some(now + Duration::minutes(222)),
+                },
+                QuotaWindow {
+                    id: "wk".to_string(),
+                    label: "Gemini · Тиждень".to_string(),
+                    remaining_percent: 26.0,
+                    used_percent: 74.0,
+                    reset_at: Some(now + Duration::hours(59)),
+                },
+            ],
+            last_updated: now,
+        });
     }
+    v
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1337,71 +1131,61 @@ fn render_style_picker(
     };
     let prev_pal = ThemePalette::resolve_preset(config.theme_mode, preview_preset);
     let prev_icons = IconStyle::from_preset(preview_preset);
-    let prev_r = (preview_preset.panel_radius() * 0.75).max(2.0) * s;
+    let prev_r = (preview_preset.panel_radius() * 0.85).max(2.0) * s;
 
-    // 1. Live Mini-Preview Card
-    let prev_h = 112.0 * s;
+    // 1. REAL LIVE LAYOUT PREVIEW CARD (renders the actual layout of the hovered/active style!)
+    let prev_h = 192.0 * s;
     fill_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, prev_pal.bg);
     stroke_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, 1.2 * s, prev_pal.border);
     if matches!(preview_preset, StylePreset::Signature) {
         stroke_line(pixmap, pad + prev_r, y + 1.5, pad + content_w - prev_r, y + 1.5, 2.0 * s, prev_pal.success);
     }
 
-    let px = pad + 12.0 * s;
-    let pw = content_w - 24.0 * s;
+    let px = pad + 10.0 * s;
+    let pw = content_w - 20.0 * s;
 
     // Mini preview header: logo + preset label + live style-matched icons (Pin, Refresh, Settings)
-    renderer.draw_logo(pixmap, px.round() as i32, (y + 10.0 * s).round() as i32, (14.0 * s).round() as u32, prev_pal.is_dark);
+    renderer.draw_logo(pixmap, px.round() as i32, (y + 8.0 * s).round() as i32, (14.0 * s).round() as u32, prev_pal.is_dark);
     renderer.draw_text(
         pixmap,
         &format!("Прев'ю · {}", preview_preset.label()),
         px + 20.0 * s,
-        y + 10.0 * s,
+        y + 8.5 * s,
         12.0 * s,
         prev_pal.text_primary,
         true,
     );
     for (idx, ic) in [VectorIcon::Pin, VectorIcon::Refresh, VectorIcon::Settings].iter().enumerate() {
         let icx = px + pw - (2 - idx) as f32 * 22.0 * s - 8.0 * s;
-        renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 17.0 * s, 13.5 * s, prev_pal.text_secondary, 0.0, false);
+        renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 15.0 * s, 13.5 * s, prev_pal.text_secondary, 0.0, false);
     }
+    stroke_line(pixmap, px, y + 29.0 * s, px + pw, y + 29.0 * s, 1.0, prev_pal.border_subtle);
 
-    // Mini provider card inside preview
-    let mc_y = y + 34.0 * s;
-    let mc_h = 66.0 * s;
-    let mc_r = (preview_preset.panel_radius() * 0.55).max(2.0) * s;
-    fill_rounded_rect(pixmap, px, mc_y, pw, mc_h, mc_r, prev_pal.surface);
-    stroke_rounded_rect(pixmap, px, mc_y, pw, mc_h, mc_r, 1.0, prev_pal.border_subtle);
-
-    let mcx = px + 10.0 * s;
-    let mcw = pw - 20.0 * s;
-    renderer.draw_provider_brand(pixmap, ProviderIcon::Codex, mcx + 7.5 * s, mc_y + 16.0 * s, 15.0 * s, prev_pal.text_primary);
-    renderer.draw_text(pixmap, "Codex", mcx + 21.0 * s, mc_y + 9.0 * s, 12.5 * s, prev_pal.text_primary, true);
-    let pct_w = renderer.measure_text("73%", 15.0 * s, true);
-    renderer.draw_text(pixmap, "73%", mcx + mcw - pct_w, mc_y + 6.5 * s, 15.0 * s, prev_pal.text_primary, true);
-
-    draw_styled_bar(
+    // Render the ACTUAL layout of `preview_preset` inside the preview box!
+    let two_prov = matches!(
+        preview_preset.layout_kind(),
+        LayoutKind::Terminal | LayoutKind::Orbit | LayoutKind::Instrument | LayoutKind::Swiss
+    );
+    let demo_quotas = make_preview_quotas(two_prov);
+    let body_dip = layouts::measure_overview_body_dip(&demo_quotas, preview_preset);
+    let avail_dip = 156.0_f32;
+    let body_y = y + 33.0 * s + ((avail_dip - body_dip).max(0.0) * 0.45) * s;
+    let mut dummy_layout = FlyoutLayout::default();
+    layouts::render_providers_layout(
         pixmap,
-        preview_preset.bar_kind(),
-        mcx,
-        mc_y + 32.0 * s,
-        mcw,
-        0.73,
-        prev_pal.success,
-        prev_pal.track_bg,
+        renderer,
+        &demo_quotas,
+        preview_preset,
+        &prev_pal,
+        None,
+        &mut dummy_layout,
+        px,
+        body_y,
+        pw,
         s,
     );
-    renderer.draw_text(
-        pixmap,
-        "Скидання: через 2г 14хв · 20:28",
-        mcx,
-        mc_y + 45.0 * s,
-        10.5 * s,
-        prev_pal.text_muted,
-        false,
-    );
 
-    y += prev_h + 12.0 * s;
+    y += prev_h + 10.0 * s;
 
     // 2. 2-Column Style Grid (8 per page x 3 pages = all 23 styles)
     let per_page = 8usize;
@@ -1692,15 +1476,6 @@ fn draw_toggle_row(
         knob_r,
         if enabled { palette.bg } else { palette.text_muted },
     );
-}
-
-fn measure_provider_card_dip(q: &QuotaInfo) -> f32 {
-    if q.windows.is_empty() {
-        62.0
-    } else {
-        // Header (36) + Primary window (50) + each secondary window (46) + bottom pad (4)
-        38.0 + 50.0 + ((q.windows.len().saturating_sub(1)) as f32) * 46.0 + 4.0
-    }
 }
 
 fn find_critical_alert<'a>(
