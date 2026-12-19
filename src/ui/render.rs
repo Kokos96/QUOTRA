@@ -294,29 +294,32 @@ impl Renderer {
 
         for ch in text.chars() {
             let id = scaled.glyph_id(ch);
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, v| {
-                    let cov = (v * ca).clamp(0.0, 1.0);
-                    if cov <= 0.004 {
-                        return;
-                    }
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px < 0 || py < 0 || px >= pw || py >= ph {
-                        return;
-                    }
-                    let idx = ((py * pw + px) * 4) as usize;
-                    let inv = 1.0 - cov;
-                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
-                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
-                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
-                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
-                });
+            for pass in 0..2 {
+                let dx = if pass == 0 { 0.0 } else { 0.45 };
+                let glyph = id.with_scale_and_position(
+                    PxScale::from(size),
+                    ab_glyph::point(caret_x + dx, baseline_y),
+                );
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    let bounds = outlined.px_bounds();
+                    outlined.draw(|gx, gy, v| {
+                        let cov = (v.powf(0.66) * ca * if pass == 0 { 1.0 } else { 0.58 }).clamp(0.0, 1.0);
+                        if cov <= 0.004 {
+                            return;
+                        }
+                        let px = bounds.min.x as i32 + gx as i32;
+                        let py = bounds.min.y as i32 + gy as i32;
+                        if px < 0 || py < 0 || px >= pw || py >= ph {
+                            return;
+                        }
+                        let idx = ((py * pw + px) * 4) as usize;
+                        let inv = 1.0 - cov;
+                        data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                        data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                        data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                        data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                    });
+                }
             }
             caret_x += scaled.h_advance(id);
         }
@@ -362,31 +365,37 @@ impl Renderer {
         let cb = color.blue() * 255.0;
         let ca = color.alpha();
 
+        let passes = if bold { 2 } else { 1 };
         for ch in text.chars() {
             let id = scaled.glyph_id(ch);
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, v| {
-                    let cov = (v * ca).clamp(0.0, 1.0);
-                    if cov <= 0.004 {
-                        return;
-                    }
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px < 0 || py < 0 || px >= pw || py >= ph {
-                        return;
-                    }
-                    let idx = ((py * pw + px) * 4) as usize;
-                    let inv = 1.0 - cov;
-                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
-                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
-                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
-                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
-                });
+            for pass in 0..passes {
+                let dx = if pass == 0 { 0.0 } else { 0.45 };
+                let glyph = id.with_scale_and_position(
+                    PxScale::from(size),
+                    ab_glyph::point(caret_x + dx, baseline_y),
+                );
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    let bounds = outlined.px_bounds();
+                    outlined.draw(|gx, gy, v| {
+                        let gamma = if bold { 0.66 } else { 0.84 };
+                        let weight = if pass == 0 { 1.0 } else { 0.58 };
+                        let cov = (v.powf(gamma) * ca * weight).clamp(0.0, 1.0);
+                        if cov <= 0.004 {
+                            return;
+                        }
+                        let px = bounds.min.x as i32 + gx as i32;
+                        let py = bounds.min.y as i32 + gy as i32;
+                        if px < 0 || py < 0 || px >= pw || py >= ph {
+                            return;
+                        }
+                        let idx = ((py * pw + px) * 4) as usize;
+                        let inv = 1.0 - cov;
+                        data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                        data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                        data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                        data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                    });
+                }
             }
             caret_x += scaled.h_advance(id);
         }
@@ -569,39 +578,45 @@ impl Renderer {
         let cb = color.blue() * 255.0;
         let ca = color.alpha();
 
+        let passes = if semibold && size >= 11.5 { 2 } else { 1 };
         for ch in text.chars() {
             let id = scaled.glyph_id(ch);
             if let Some(p) = prev {
                 caret_x += scaled.kern(p, id);
             }
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, v| {
-                    let cov = (v * ca).clamp(0.0, 1.0);
-                    if cov <= 0.004 {
-                        return;
-                    }
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px < 0 || py < 0 || px >= pw || py >= ph {
-                        return;
-                    }
-                    let idx = ((py * pw + px) * 4) as usize;
-                    let inv = 1.0 - cov;
-                    let src_r = cr * cov;
-                    let src_g = cg * cov;
-                    let src_b = cb * cov;
-                    let src_a = 255.0 * cov;
+            for pass in 0..passes {
+                let dx = if pass == 0 { 0.0 } else { 0.48 };
+                let glyph = id.with_scale_and_position(
+                    PxScale::from(size),
+                    ab_glyph::point(caret_x + dx, baseline_y),
+                );
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    let bounds = outlined.px_bounds();
+                    outlined.draw(|gx, gy, v| {
+                        let gamma = if semibold { 0.66 } else { 0.84 };
+                        let weight = if pass == 0 { 1.0 } else { 0.58 };
+                        let cov = (v.powf(gamma) * ca * weight).clamp(0.0, 1.0);
+                        if cov <= 0.004 {
+                            return;
+                        }
+                        let px = bounds.min.x as i32 + gx as i32;
+                        let py = bounds.min.y as i32 + gy as i32;
+                        if px < 0 || py < 0 || px >= pw || py >= ph {
+                            return;
+                        }
+                        let idx = ((py * pw + px) * 4) as usize;
+                        let inv = 1.0 - cov;
+                        let src_r = cr * cov;
+                        let src_g = cg * cov;
+                        let src_b = cb * cov;
+                        let src_a = 255.0 * cov;
 
-                    data[idx] = (src_r + data[idx] as f32 * inv).min(255.0) as u8;
-                    data[idx + 1] = (src_g + data[idx + 1] as f32 * inv).min(255.0) as u8;
-                    data[idx + 2] = (src_b + data[idx + 2] as f32 * inv).min(255.0) as u8;
-                    data[idx + 3] = (src_a + data[idx + 3] as f32 * inv).min(255.0) as u8;
-                });
+                        data[idx] = (src_r + data[idx] as f32 * inv).min(255.0) as u8;
+                        data[idx + 1] = (src_g + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                        data[idx + 2] = (src_b + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                        data[idx + 3] = (src_a + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                    });
+                }
             }
             caret_x += scaled.h_advance(id);
             prev = Some(id);
