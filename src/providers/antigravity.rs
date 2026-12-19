@@ -162,11 +162,11 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
         CreateFileW, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows::Win32::System::Pipes::CreatePipe;
-    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW};
+    use windows::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, OpenDesktopW};
     use windows::Win32::System::Threading::{
         CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
-        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
-        STARTF_USESTDHANDLES, STARTUPINFOW,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION,
+        STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -188,15 +188,21 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
 
     unsafe {
         let desk_name = wide("QuotraHiddenDesk");
-        let hdesk = CreateDesktopW(
-            PCWSTR(desk_name.as_ptr()),
-            PCWSTR::null(),
-            None,
-            Default::default(),
-            0x0100_0000,
-            None,
-        )
-        .ok();
+        // Minimal non-admin rights: DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS
+        let desk_access: u32 = 0x0001 | 0x0002 | 0x0080;
+        let hdesk = OpenDesktopW(PCWSTR(desk_name.as_ptr()), Default::default(), false, desk_access)
+            .ok()
+            .or_else(|| {
+                CreateDesktopW(
+                    PCWSTR(desk_name.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    Default::default(),
+                    desk_access,
+                    None,
+                )
+                .ok()
+            });
 
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -255,7 +261,7 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
             None,
             None,
             true,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT,
             Some(env_block.as_ptr() as *const c_void),
             PCWSTR(cwd_w.as_ptr()),
             &si,
