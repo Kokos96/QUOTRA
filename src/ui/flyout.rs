@@ -2,11 +2,10 @@ use crate::config::AppConfig;
 use crate::history::UsageHistory;
 use crate::providers::QuotaInfo;
 use crate::ui::render::{
-    draw_vector_icon, draw_vector_icon_styled, fill_circle, fill_rounded_rect,
-    format_absolute_reset, format_reset_time, stroke_line, stroke_rounded_rect, IconStyle,
-    ProviderIcon, RectF, Renderer, VectorIcon,
+    draw_vector_icon, fill_circle, fill_rounded_rect, format_absolute_reset, format_reset_time,
+    stroke_line, stroke_rounded_rect, IconStyle, ProviderIcon, RectF, Renderer, VectorIcon,
 };
-use crate::ui::theme::{radius, space, QuotaLevel, StylePreset, ThemeMode, ThemePalette};
+use crate::ui::theme::{radius, space, BarKind, QuotaLevel, StylePreset, ThemeMode, ThemePalette};
 use chrono::Local;
 use tiny_skia::{Color, Pixmap};
 
@@ -15,6 +14,7 @@ pub enum FlyoutView {
     Overview,
     ProviderDetail(String),
     Settings,
+    StylePicker(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +24,10 @@ pub enum FlyoutAction {
     ToggleSettings,
     BackToOverview,
     OpenProvider(String),
+    OpenStylePicker,
+    SelectStylePreset(StylePreset),
+    StylePickerPage(usize),
     ToggleAutostart,
-    CycleStylePreset,
     CycleTheme,
     CycleDisplayMode,
     CycleInterval,
@@ -128,6 +130,7 @@ pub fn render_flyout_pixmap_animated(
             h.clamp(240.0, 560.0)
         }
         FlyoutView::Settings => 442.0_f32,
+        FlyoutView::StylePicker(_) => 438.0_f32,
     };
 
     let w = (width_dip * s).round() as u32;
@@ -148,14 +151,10 @@ pub fn render_flyout_pixmap_animated(
     let content_w = wf - pad * 2.0;
 
     // Outer Windows 11 panel container
-    let panel_r = match config.style_preset {
-        StylePreset::Terminal => radius::XS * s,
-        _ => radius::LG * s,
-    };
+    let panel_r = config.style_preset.panel_radius() * s;
     fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, palette.bg);
     stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, 1.0, palette.border);
-    // Fluent 2 subtle top specular highlight rim
-    if config.style_preset == StylePreset::Fluent && palette.is_dark {
+    if matches!(config.style_preset, StylePreset::Fluent | StylePreset::QuotraOne) && palette.is_dark {
         stroke_line(
             &mut pixmap,
             panel_r,
@@ -240,6 +239,22 @@ pub fn render_flyout_pixmap_animated(
                 renderer,
                 config,
                 palette,
+                hover_action,
+                &mut layout,
+                pad,
+                y_start,
+                content_w,
+                hf,
+                s,
+            );
+        }
+        FlyoutView::StylePicker(page) => {
+            render_style_picker(
+                &mut pixmap,
+                renderer,
+                config,
+                palette,
+                *page,
                 hover_action,
                 &mut layout,
                 pad,
@@ -354,7 +369,12 @@ fn render_header(
                 true,
             );
         }
-        FlyoutView::Settings => {
+        FlyoutView::Settings | FlyoutView::StylePicker(_) => {
+            let back_action = if matches!(view, FlyoutView::StylePicker(_)) {
+                FlyoutAction::ToggleSettings
+            } else {
+                FlyoutAction::BackToOverview
+            };
             let back_rect = RectF {
                 x: pad - 2.0 * s,
                 y: btn_y,
@@ -369,17 +389,20 @@ fn render_header(
                 icon_style,
                 palette,
                 s,
-                hover_action == Some(&FlyoutAction::BackToOverview),
+                hover_action == Some(&back_action),
                 false,
                 0.0,
             );
-            layout
-                .buttons
-                .push((back_rect, FlyoutAction::BackToOverview));
+            layout.buttons.push((back_rect, back_action));
 
+            let title = if matches!(view, FlyoutView::StylePicker(_)) {
+                "Галерея стилів (23)"
+            } else {
+                "Налаштування"
+            };
             renderer.draw_text(
                 pixmap,
-                "Налаштування",
+                title,
                 pad + btn_sz + 6.0 * s,
                 15.0 * s,
                 15.5 * s,
@@ -712,52 +735,9 @@ fn render_overview(
                         cy += 17.0 * s;
                     }
 
-                    // Progress bar (preset-aware!)
+                    // Progress bar (preset-aware across all 23 styles!)
                     let frac = (win.remaining_percent / 100.0).clamp(0.0, 1.0);
-                    match config.style_preset {
-                        StylePreset::Dot => {
-                            let dots = 20;
-                            let filled = (frac * dots as f32).round() as usize;
-                            let step = cw / dots as f32;
-                            let dr = (2.7 * s).min(step * 0.36);
-                            for i in 0..dots {
-                                let col = if i < filled { bar_col } else { palette.track_bg };
-                                fill_circle(pixmap, cx + i as f32 * step + step * 0.5, cy + 2.5 * s, dr, col);
-                            }
-                        }
-                        StylePreset::Pure => {
-                            let bar_h = 2.2 * s;
-                            fill_rounded_rect(pixmap, cx, cy + 1.5 * s, cw, bar_h, bar_h * 0.5, palette.track_bg);
-                            if frac > 0.005 {
-                                fill_rounded_rect(pixmap, cx, cy + 1.5 * s, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
-                            }
-                        }
-                        StylePreset::Terminal => {
-                            let segs = 16;
-                            let filled = (frac * segs as f32).round() as usize;
-                            let gap = 2.0 * s;
-                            let sw = (cw - gap * (segs as f32 - 1.0)) / segs as f32;
-                            for i in 0..segs {
-                                let col = if i < filled { bar_col } else { palette.track_bg };
-                                fill_rounded_rect(pixmap, cx + i as f32 * (sw + gap), cy, sw, 5.5 * s, 1.0, col);
-                            }
-                        }
-                        _ => {
-                            let bar_h = 5.0 * s;
-                            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, bar_h * 0.5, palette.track_bg);
-                            if frac > 0.005 {
-                                fill_rounded_rect(
-                                    pixmap,
-                                    cx,
-                                    cy,
-                                    (cw * frac).max(bar_h),
-                                    bar_h,
-                                    bar_h * 0.5,
-                                    bar_col,
-                                );
-                            }
-                        }
-                    }
+                    draw_styled_bar(pixmap, config.style_preset.bar_kind(), cx, cy, cw, frac, bar_col, palette.track_bg, s);
                     cy += 9.0 * s;
 
                     let reset_str = format!("Скидання: {}", format_reset_time(win.reset_at));
@@ -1043,13 +1023,13 @@ fn render_settings(
         pixmap,
         renderer,
         r_style,
-        "Стиль інтерфейсу",
-        config.style_preset.label(),
+        "Стиль інтерфейсу (23)",
+        &format!("{}  ›", config.style_preset.label()),
         palette,
         s,
-        hover_action == Some(&FlyoutAction::CycleStylePreset),
+        hover_action == Some(&FlyoutAction::OpenStylePicker),
     );
-    layout.buttons.push((r_style, FlyoutAction::CycleStylePreset));
+    layout.buttons.push((r_style, FlyoutAction::OpenStylePicker));
     y += row_h + 4.0 * s;
 
     let r_theme = RectF { x: pad, y, w: content_w, h: row_h };
@@ -1266,6 +1246,263 @@ fn render_settings(
         true,
     );
     layout.buttons.push((quit_rect, FlyoutAction::Quit));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_styled_bar(
+    pixmap: &mut Pixmap,
+    kind: BarKind,
+    cx: f32,
+    cy: f32,
+    cw: f32,
+    frac: f32,
+    bar_col: Color,
+    track_bg: Color,
+    s: f32,
+) {
+    match kind {
+        BarKind::DotMatrix => {
+            let dots = 20;
+            let filled = (frac * dots as f32).round() as usize;
+            let step = cw / dots as f32;
+            let dr = (2.6 * s).min(step * 0.36);
+            for i in 0..dots {
+                let col = if i < filled { bar_col } else { track_bg };
+                fill_circle(pixmap, cx + i as f32 * step + step * 0.5, cy + 2.5 * s, dr, col);
+            }
+        }
+        BarKind::Hairline => {
+            let bar_h = 2.0 * s;
+            fill_rounded_rect(pixmap, cx, cy + 1.5 * s, cw, bar_h, bar_h * 0.5, track_bg);
+            if frac > 0.005 {
+                fill_rounded_rect(pixmap, cx, cy + 1.5 * s, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
+            }
+        }
+        BarKind::Segmented => {
+            let segs = 16;
+            let filled = (frac * segs as f32).round() as usize;
+            let gap = 2.0 * s;
+            let sw = (cw - gap * (segs as f32 - 1.0)) / segs as f32;
+            for i in 0..segs {
+                let col = if i < filled { bar_col } else { track_bg };
+                fill_rounded_rect(pixmap, cx + i as f32 * (sw + gap), cy, sw, 5.2 * s, 1.0, col);
+            }
+        }
+        BarKind::SharpBlock => {
+            let bar_h = 5.0 * s;
+            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, 0.5, track_bg);
+            if frac > 0.005 {
+                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, 0.5, bar_col);
+            }
+        }
+        BarKind::DualTrack => {
+            let bar_h = 4.6 * s;
+            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, 2.0 * s, track_bg);
+            if frac > 0.005 {
+                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, 2.0 * s, bar_col);
+            }
+            let sub_y = cy + bar_h + 1.6 * s;
+            fill_rounded_rect(pixmap, cx, sub_y, cw, 1.6 * s, 0.8 * s, track_bg);
+            fill_rounded_rect(pixmap, cx, sub_y, (cw * (frac * 0.72)).max(2.0), 1.6 * s, 0.8 * s, bar_col);
+        }
+        BarKind::Standard => {
+            let bar_h = 5.0 * s;
+            fill_rounded_rect(pixmap, cx, cy, cw, bar_h, bar_h * 0.5, track_bg);
+            if frac > 0.005 {
+                fill_rounded_rect(pixmap, cx, cy, (cw * frac).max(bar_h), bar_h, bar_h * 0.5, bar_col);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_style_picker(
+    pixmap: &mut Pixmap,
+    renderer: &Renderer,
+    config: &AppConfig,
+    palette: &ThemePalette,
+    page: usize,
+    hover_action: Option<&FlyoutAction>,
+    layout: &mut FlyoutLayout,
+    pad: f32,
+    mut y: f32,
+    content_w: f32,
+    hf: f32,
+    s: f32,
+) {
+    // Live preview shows the hovered preset in real time, or the currently active preset!
+    let preview_preset = match hover_action {
+        Some(FlyoutAction::SelectStylePreset(p)) => *p,
+        _ => config.style_preset,
+    };
+    let prev_pal = ThemePalette::resolve_preset(config.theme_mode, preview_preset);
+    let prev_icons = IconStyle::from_preset(preview_preset);
+    let prev_r = (preview_preset.panel_radius() * 0.75).max(2.0) * s;
+
+    // 1. Live Mini-Preview Card
+    let prev_h = 112.0 * s;
+    fill_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, prev_pal.bg);
+    stroke_rounded_rect(pixmap, pad, y, content_w, prev_h, prev_r, 1.2 * s, prev_pal.border);
+    if matches!(preview_preset, StylePreset::Signature) {
+        stroke_line(pixmap, pad + prev_r, y + 1.5, pad + content_w - prev_r, y + 1.5, 2.0 * s, prev_pal.success);
+    }
+
+    let px = pad + 12.0 * s;
+    let pw = content_w - 24.0 * s;
+
+    // Mini preview header: logo + preset label + live style-matched icons (Pin, Refresh, Settings)
+    renderer.draw_logo(pixmap, px.round() as i32, (y + 10.0 * s).round() as i32, (14.0 * s).round() as u32, prev_pal.is_dark);
+    renderer.draw_text(
+        pixmap,
+        &format!("Прев'ю · {}", preview_preset.label()),
+        px + 20.0 * s,
+        y + 10.0 * s,
+        12.0 * s,
+        prev_pal.text_primary,
+        true,
+    );
+    for (idx, ic) in [VectorIcon::Pin, VectorIcon::Refresh, VectorIcon::Settings].iter().enumerate() {
+        let icx = px + pw - (2 - idx) as f32 * 22.0 * s - 8.0 * s;
+        renderer.draw_ui_icon(pixmap, *ic, prev_icons, icx, y + 17.0 * s, 13.5 * s, prev_pal.text_secondary, 0.0, false);
+    }
+
+    // Mini provider card inside preview
+    let mc_y = y + 34.0 * s;
+    let mc_h = 66.0 * s;
+    let mc_r = (preview_preset.panel_radius() * 0.55).max(2.0) * s;
+    fill_rounded_rect(pixmap, px, mc_y, pw, mc_h, mc_r, prev_pal.surface);
+    stroke_rounded_rect(pixmap, px, mc_y, pw, mc_h, mc_r, 1.0, prev_pal.border_subtle);
+
+    let mcx = px + 10.0 * s;
+    let mcw = pw - 20.0 * s;
+    renderer.draw_provider_brand(pixmap, ProviderIcon::Codex, mcx + 7.5 * s, mc_y + 16.0 * s, 15.0 * s, prev_pal.text_primary);
+    renderer.draw_text(pixmap, "Codex", mcx + 21.0 * s, mc_y + 9.0 * s, 12.5 * s, prev_pal.text_primary, true);
+    let pct_w = renderer.measure_text("73%", 15.0 * s, true);
+    renderer.draw_text(pixmap, "73%", mcx + mcw - pct_w, mc_y + 6.5 * s, 15.0 * s, prev_pal.text_primary, true);
+
+    draw_styled_bar(
+        pixmap,
+        preview_preset.bar_kind(),
+        mcx,
+        mc_y + 32.0 * s,
+        mcw,
+        0.73,
+        prev_pal.success,
+        prev_pal.track_bg,
+        s,
+    );
+    renderer.draw_text(
+        pixmap,
+        "Скидання: через 2г 14хв · 20:28",
+        mcx,
+        mc_y + 45.0 * s,
+        10.5 * s,
+        prev_pal.text_muted,
+        false,
+    );
+
+    y += prev_h + 12.0 * s;
+
+    // 2. 2-Column Style Grid (8 per page x 3 pages = all 23 styles)
+    let per_page = 8usize;
+    let total_pages = (StylePreset::ALL.len() + per_page - 1) / per_page;
+    let cur_page = page.min(total_pages.saturating_sub(1));
+    let start = cur_page * per_page;
+    let end = (start + per_page).min(StylePreset::ALL.len());
+
+    let col_gap = 8.0 * s;
+    let row_gap = 7.0 * s;
+    let tile_w = (content_w - col_gap) * 0.5;
+    let tile_h = 34.0 * s;
+
+    for (i, &preset) in StylePreset::ALL[start..end].iter().enumerate() {
+        let col = i % 2;
+        let row = i / 2;
+        let tx = pad + col as f32 * (tile_w + col_gap);
+        let ty = y + row as f32 * (tile_h + row_gap);
+        let rect = RectF { x: tx, y: ty, w: tile_w, h: tile_h };
+        let action = FlyoutAction::SelectStylePreset(preset);
+        let is_selected = config.style_preset == preset;
+        let is_hovered = hover_action == Some(&action);
+        let p_pal = ThemePalette::resolve_preset(config.theme_mode, preset);
+
+        fill_rounded_rect(
+            pixmap,
+            tx,
+            ty,
+            tile_w,
+            tile_h,
+            radius::SM * s,
+            if is_selected {
+                palette.accent_bg
+            } else if is_hovered {
+                palette.hover
+            } else {
+                palette.surface
+            },
+        );
+        stroke_rounded_rect(
+            pixmap,
+            tx,
+            ty,
+            tile_w,
+            tile_h,
+            radius::SM * s,
+            if is_selected { 1.4 } else { 1.0 },
+            if is_selected { palette.success } else { palette.border_subtle },
+        );
+
+        // Color swatch dot representing the preset's accent/bg
+        fill_circle(pixmap, tx + 13.0 * s, ty + tile_h * 0.5, 4.5 * s, p_pal.success);
+        renderer.draw_text_ellipsis(
+            pixmap,
+            preset.label(),
+            tx + 24.0 * s,
+            ty + 9.5 * s,
+            tile_w - 30.0 * s,
+            12.0 * s,
+            if is_selected { palette.text_primary } else { palette.text_secondary },
+            is_selected,
+        );
+        layout.buttons.push((rect, action));
+    }
+
+    // 3. Pagination Footer (<  1 / 3  >)
+    stroke_line(pixmap, pad, hf - 38.0 * s, pad + content_w, hf - 38.0 * s, 1.0, palette.border_subtle);
+    let pbtn_w = 64.0 * s;
+    let pbtn_h = 24.0 * s;
+    let pbtn_y = hf - 31.0 * s;
+
+    let prev_p = if cur_page == 0 { total_pages - 1 } else { cur_page - 1 };
+    let next_p = (cur_page + 1) % total_pages;
+
+    let r_prev = RectF { x: pad, y: pbtn_y, w: pbtn_w, h: pbtn_h };
+    let r_next = RectF { x: pad + content_w - pbtn_w, y: pbtn_y, w: pbtn_w, h: pbtn_h };
+
+    for (rect, txt, target_p) in [
+        (r_prev, "‹ Назад", prev_p),
+        (r_next, "Далі ›", next_p),
+    ] {
+        let act = FlyoutAction::StylePickerPage(target_p);
+        let hov = hover_action == Some(&act);
+        fill_rounded_rect(pixmap, rect.x, rect.y, rect.w, rect.h, radius::XS * s, if hov { palette.hover } else { palette.surface });
+        stroke_rounded_rect(pixmap, rect.x, rect.y, rect.w, rect.h, radius::XS * s, 1.0, palette.border_subtle);
+        let tw = renderer.measure_text(txt, 11.0 * s, true);
+        renderer.draw_text(pixmap, txt, rect.x + (rect.w - tw) * 0.5, rect.y + 5.5 * s, 11.0 * s, palette.text_primary, true);
+        layout.buttons.push((rect, act));
+    }
+
+    let page_txt = format!("Сторінка {} / {}  (23 стилі)", cur_page + 1, total_pages);
+    let ptw = renderer.measure_text(&page_txt, 11.0 * s, false);
+    renderer.draw_text(
+        pixmap,
+        &page_txt,
+        pad + (content_w - ptw) * 0.5,
+        pbtn_y + 5.5 * s,
+        11.0 * s,
+        palette.text_muted,
+        false,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]

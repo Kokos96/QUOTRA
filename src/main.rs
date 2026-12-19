@@ -636,16 +636,42 @@ mod win_app {
                 });
                 redraw_flyout();
             }
-            FlyoutAction::CycleStylePreset => {
+            FlyoutAction::OpenStylePicker => {
                 APP.with(|cell| {
                     if let Ok(mut b) = cell.try_borrow_mut() {
                         if let Some(app) = b.as_mut() {
-                            app.config.cycle_style_preset();
+                            let idx = crate::ui::theme::StylePreset::ALL
+                                .iter()
+                                .position(|p| *p == app.config.style_preset)
+                                .unwrap_or(1);
+                            app.view = FlyoutView::StylePicker(idx / 8);
+                            app.flyout_hover = None;
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::SelectStylePreset(preset) => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.style_preset = preset;
                             app.config.save();
                         }
                     }
                 });
                 redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::StylePickerPage(page) => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.view = FlyoutView::StylePicker(page);
+                            app.flyout_hover = None;
+                        }
+                    }
+                });
                 redraw_flyout();
             }
             FlyoutAction::CycleTheme => {
@@ -1010,6 +1036,7 @@ mod qa_render_tests {
             ("detail_codex_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::ProviderDetail("codex".into())),
             ("settings_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings),
             ("settings_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Settings),
+            ("style_picker_dark.png", &quotas_ok, ThemePalette::resolve_preset(crate::ui::theme::ThemeMode::Dark, crate::ui::theme::StylePreset::Fluent), FlyoutView::StylePicker(0)),
         ];
 
         for (file, q, pal, view) in cases {
