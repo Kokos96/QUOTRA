@@ -165,7 +165,7 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
     use windows::Win32::System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, OpenDesktopW};
     use windows::Win32::System::Threading::{
         CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
-        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
         STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
@@ -261,7 +261,7 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
             None,
             None,
             true,
-            CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
             Some(env_block.as_ptr() as *const c_void),
             PCWSTR(cwd_w.as_ptr()),
             &si,
