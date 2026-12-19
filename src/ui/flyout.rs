@@ -12,11 +12,20 @@ use crate::updater::UpdateState;
 use chrono::{Duration, Local, Utc};
 use tiny_skia::{Color, Pixmap};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Appearance,
+    Taskbar,
+    Data,
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlyoutView {
     Overview,
-    ProviderDetail(String),
-    Settings,
+    Welcome,
+    ProviderDetail(String, i64),
+    Settings(SettingsTab),
     StylePicker(usize),
 }
 
@@ -25,28 +34,40 @@ pub enum FlyoutAction {
     Refresh,
     TogglePin,
     ToggleSettings,
+    SettingsTab(SettingsTab),
     BackToOverview,
+    FinishOnboarding,
     OpenProvider(String),
+    DetailRange(String, i64),
+    OpenProviderService(String),
     OpenStylePicker,
     SelectStylePreset(StylePreset),
     StylePickerPage(usize),
     ToggleAutostart,
     CycleLanguage,
     ToggleNotifications,
+    ToggleQuietMode,
+    ToggleQuickView,
     ToggleHotkey,
     CycleTheme,
     CycleAccent,
     CycleRadius,
+    CyclePanelOpacity,
+    ToggleBoldNumbers,
     CycleDisplayMode,
     SwapProviders,
     ToggleProvider(String),
     CycleInterval,
     ToggleHistory,
     ClearHistory,
+    ExportHistoryCsv,
     CheckUpdates,
     ExportBackup,
+    ResetSettings,
+    OpenRepo,
     OffsetMinus,
     OffsetPlus,
+    OffsetReset,
     Quit,
 }
 
@@ -126,7 +147,8 @@ pub fn render_flyout_pixmap_animated(
             h += 42.0; // footer
             h.clamp(180.0, 580.0)
         }
-        FlyoutView::ProviderDetail(pid) => {
+        FlyoutView::Welcome => 390.0_f32,
+        FlyoutView::ProviderDetail(pid, _) => {
             let mut h = 58.0_f32;
             if let Some(q) = quotas.iter().find(|p| p.id == *pid) {
                 h += 66.0 + space::SM; // status/source card
@@ -135,13 +157,13 @@ pub fn render_flyout_pixmap_animated(
                 } else {
                     h += (q.windows.len() as f32) * 76.0 + space::SM;
                 }
-                h += 98.0 + space::MD; // history sparkline card
+                h += 104.0 + space::MD; // history sparkline card
             } else {
                 h += 80.0;
             }
-            h.clamp(240.0, 560.0)
+            h.clamp(240.0, 580.0)
         }
-        FlyoutView::Settings => 492.0_f32,
+        FlyoutView::Settings(_) => 372.0_f32,
         FlyoutView::StylePicker(_) => 528.0_f32,
     };
 
@@ -162,9 +184,17 @@ pub fn render_flyout_pixmap_animated(
     let pad = space::LG * s;
     let content_w = wf - pad * 2.0;
 
-    // Outer Windows 11 panel container
+    // Outer Windows 11 panel container (respects user panel_opacity!)
     let panel_r = ThemePalette::effective_panel_radius(config.style_preset, config.radius_override) * s;
-    fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, palette.bg);
+    let op_mul = (config.panel_opacity.clamp(80, 100) as f32) / 100.0;
+    let panel_bg = Color::from_rgba(
+        palette.bg.red(),
+        palette.bg.green(),
+        palette.bg.blue(),
+        (palette.bg.alpha() * op_mul).clamp(0.75, 1.0),
+    )
+    .unwrap_or(palette.bg);
+    fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, panel_bg);
     stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, panel_r, 1.0, palette.border);
     if matches!(config.style_preset, StylePreset::Fluent | StylePreset::QuotraOne | StylePreset::Liquid | StylePreset::QuotraX) && palette.is_dark {
         let alpha = if matches!(config.style_preset, StylePreset::Liquid | StylePreset::QuotraX) { 68 } else { 36 };
@@ -249,7 +279,23 @@ pub fn render_flyout_pixmap_animated(
                 s,
             );
         }
-        FlyoutView::ProviderDetail(pid) => {
+        FlyoutView::Welcome => {
+            render_welcome(
+                &mut pixmap,
+                renderer,
+                quotas,
+                config,
+                palette,
+                hover_action,
+                &mut layout,
+                pad,
+                y_start,
+                content_w,
+                hf,
+                s,
+            );
+        }
+        FlyoutView::ProviderDetail(pid, hours) => {
             render_provider_detail(
                 &mut pixmap,
                 renderer,
@@ -257,18 +303,22 @@ pub fn render_flyout_pixmap_animated(
                 history,
                 config,
                 pid,
+                *hours,
                 palette,
+                hover_action,
+                &mut layout,
                 pad,
                 y_start,
                 content_w,
                 s,
             );
         }
-        FlyoutView::Settings => {
+        FlyoutView::Settings(tab) => {
             render_settings(
                 &mut pixmap,
                 renderer,
                 config,
+                *tab,
                 palette,
                 hover_action,
                 pressed_action,
@@ -328,7 +378,7 @@ fn render_header(
     let btn_y = 11.0 * s;
 
     match view {
-        FlyoutView::Overview => {
+        FlyoutView::Overview | FlyoutView::Welcome => {
             let logo_sz = (18.0 * s).round() as u32;
             renderer.draw_logo(
                 pixmap,
@@ -369,7 +419,7 @@ fn render_header(
                 false,
             );
         }
-        FlyoutView::ProviderDetail(pid) => {
+        FlyoutView::ProviderDetail(pid, _) => {
             let back_rect = RectF {
                 x: pad - 2.0 * s,
                 y: btn_y,
@@ -407,7 +457,7 @@ fn render_header(
                 true,
             );
         }
-        FlyoutView::Settings | FlyoutView::StylePicker(_) => {
+        FlyoutView::Settings(_) | FlyoutView::StylePicker(_) => {
             let back_action = if matches!(view, FlyoutView::StylePicker(_)) {
                 FlyoutAction::ToggleSettings
             } else {
@@ -504,7 +554,7 @@ fn render_header(
         palette,
         s,
         hover_action == Some(&FlyoutAction::ToggleSettings),
-        *view == FlyoutView::Settings,
+        matches!(view, FlyoutView::Settings(_)),
         0.0,
     );
 
@@ -649,6 +699,149 @@ fn render_overview(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_welcome(
+    pixmap: &mut Pixmap,
+    renderer: &Renderer,
+    quotas: &[QuotaInfo],
+    config: &AppConfig,
+    palette: &ThemePalette,
+    hover_action: Option<&FlyoutAction>,
+    layout: &mut FlyoutLayout,
+    pad: f32,
+    mut y: f32,
+    content_w: f32,
+    hf: f32,
+    s: f32,
+) {
+    let uk = config.language == crate::i18n::Lang::Uk;
+    renderer.draw_text(
+        pixmap,
+        if uk { "Ласкаво просимо до QUOTRA" } else { "Welcome to QUOTRA" },
+        pad,
+        y + 2.0 * s,
+        15.0 * s,
+        palette.text_primary,
+        true,
+    );
+    y += 22.0 * s;
+    renderer.draw_text(
+        pixmap,
+        if uk {
+            "Моніторинг квот AI прямо у панелі завдань Windows."
+        } else {
+            "Native AI quota monitoring right in your Windows taskbar."
+        },
+        pad,
+        y,
+        11.2 * s,
+        palette.text_secondary,
+        false,
+    );
+    y += 24.0 * s;
+
+    // Detected providers summary
+    renderer.draw_text(
+        pixmap,
+        if uk { "ВИЯВЛЕНІ ПРОВАЙДЕРИ" } else { "DETECTED PROVIDERS" },
+        pad + 2.0 * s,
+        y,
+        9.8 * s,
+        palette.text_muted,
+        true,
+    );
+    y += 15.0 * s;
+
+    let gap = 6.0 * s;
+    let half_w = (content_w - gap) * 0.5;
+    let card_h = 44.0 * s;
+    for (idx, (id, name)) in [("codex", "Codex"), ("antigravity", "Antigravity")].iter().enumerate() {
+        let tx = pad + idx as f32 * (half_w + gap);
+        let found = quotas.iter().find(|q| q.id == *id);
+        let connected = found.map(|q| !q.windows.is_empty()).unwrap_or(false);
+        fill_rounded_rect(pixmap, tx, y, half_w, card_h, radius::SM * s, palette.surface);
+        stroke_rounded_rect(
+            pixmap,
+            tx,
+            y,
+            half_w,
+            card_h,
+            radius::SM * s,
+            1.0,
+            if connected { palette.success } else { palette.border_subtle },
+        );
+        renderer.draw_provider_brand(
+            pixmap,
+            crate::ui::render::ProviderIcon::from_id(id),
+            tx + 17.0 * s,
+            y + card_h * 0.5,
+            16.0 * s,
+            palette.text_primary,
+        );
+        renderer.draw_text(pixmap, name, tx + 31.0 * s, y + 7.5 * s, 12.2 * s, palette.text_primary, true);
+        let st = if connected {
+            if uk { "Підключено" } else { "Connected" }
+        } else if uk {
+            "Очікування..."
+        } else {
+            "Waiting..."
+        };
+        renderer.draw_text(
+            pixmap,
+            st,
+            tx + 31.0 * s,
+            y + 23.0 * s,
+            10.0 * s,
+            if connected { palette.success } else { palette.text_muted },
+            false,
+        );
+    }
+    y += card_h + 16.0 * s;
+
+    // Choose starting style (4 signature presets)
+    renderer.draw_text(
+        pixmap,
+        if uk { "ОБЕРИ СТАРТОВИЙ СТИЛЬ (Всього 23 у налаштуваннях)" } else { "CHOOSE STARTING STYLE (23 total in Settings)" },
+        pad + 2.0 * s,
+        y,
+        9.8 * s,
+        palette.text_muted,
+        true,
+    );
+    y += 15.0 * s;
+
+    let starters = [
+        (StylePreset::Fluent, "02 Fluent"),
+        (StylePreset::Terminal, "10 Terminal"),
+        (StylePreset::Orbit, "08 Orbit"),
+        (StylePreset::Paper, "12 Paper"),
+    ];
+    let tile_h = 34.0 * s;
+    for (i, (preset, label)) in starters.iter().enumerate() {
+        let col = i % 2;
+        let row = i / 2;
+        let tx = pad + col as f32 * (half_w + gap);
+        let ty = y + row as f32 * (tile_h + gap);
+        let r = RectF { x: tx, y: ty, w: half_w, h: tile_h };
+        let act = FlyoutAction::SelectStylePreset(*preset);
+        let active = config.style_preset == *preset;
+        draw_compact_chip(pixmap, renderer, r, label, active, palette, s, hover_action == Some(&act));
+        layout.buttons.push((r, act));
+    }
+
+    // Start CTA button
+    let btn_h = 36.0 * s;
+    let btn_y = hf - pad - btn_h;
+    let btn_r = RectF { x: pad, y: btn_y, w: content_w, h: btn_h };
+    let hov = hover_action == Some(&FlyoutAction::FinishOnboarding);
+    fill_rounded_rect(pixmap, btn_r.x, btn_r.y, btn_r.w, btn_r.h, radius::SM * s, if hov { palette.hover } else { palette.accent_bg });
+    stroke_rounded_rect(pixmap, btn_r.x, btn_r.y, btn_r.w, btn_r.h, radius::SM * s, 1.2, palette.success);
+    let cta = if uk { "Почати роботу  →" } else { "Get Started  →" };
+    let cw = renderer.measure_text(cta, 13.0 * s, true);
+    renderer.draw_text(pixmap, cta, btn_r.x + (btn_r.w - cw) * 0.5, btn_r.y + 9.5 * s, 13.0 * s, palette.text_primary, true);
+    layout.buttons.push((btn_r, FlyoutAction::FinishOnboarding));
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_provider_detail(
     pixmap: &mut Pixmap,
     renderer: &Renderer,
@@ -656,7 +849,10 @@ fn render_provider_detail(
     history: &UsageHistory,
     config: &AppConfig,
     pid: &str,
+    hours: i64,
     palette: &ThemePalette,
+    hover_action: Option<&FlyoutAction>,
+    layout: &mut FlyoutLayout,
     pad: f32,
     mut y: f32,
     content_w: f32,
@@ -687,6 +883,21 @@ fn render_provider_detail(
         None => format!("Статус: {}", q.status.label_uk()),
     };
     renderer.draw_text(pixmap, &status_line, cx, y + 10.0 * s, 12.0 * s, palette.text_primary, true);
+
+    // Quick "Open Service" link button in top-right of status card
+    let open_act = FlyoutAction::OpenProviderService(q.id.clone());
+    let open_lbl = if config.language == crate::i18n::Lang::Uk { "Відкрити ›" } else { "Open ›" };
+    let ow = renderer.measure_text(open_lbl, 10.0 * s, true) + 12.0 * s;
+    let open_r = RectF {
+        x: cx + cw - ow,
+        y: y + 7.5 * s,
+        w: ow,
+        h: 18.0 * s,
+    };
+    let open_hov = hover_action == Some(&open_act);
+    fill_rounded_rect(pixmap, open_r.x, open_r.y, open_r.w, open_r.h, radius::XS * s, if open_hov { palette.hover } else { palette.badge_bg });
+    renderer.draw_text(pixmap, open_lbl, open_r.x + 6.0 * s, open_r.y + 3.0 * s, 10.0 * s, palette.text_secondary, true);
+    layout.buttons.push((open_r, open_act));
     let src_line = format!("Джерело: {}", q.data_source);
     renderer.draw_text_ellipsis(
         pixmap,
@@ -767,25 +978,50 @@ fn render_provider_detail(
         y += 2.0 * s;
     }
 
-    // Usage History Sparkline (24h, real samples only)
-    let hist_h = 94.0 * s;
+    // Usage History Sparkline (24h / 7d toggleable, real samples only)
+    let hist_h = 100.0 * s;
     fill_rounded_rect(pixmap, pad, y, content_w, hist_h, radius::MD * s, palette.surface);
     stroke_rounded_rect(pixmap, pad, y, content_w, hist_h, radius::MD * s, 1.0, palette.border_subtle);
 
-    renderer.draw_text(
-        pixmap,
-        "Історія залишку (24г)",
-        cx,
-        y + 10.0 * s,
-        12.0 * s,
-        palette.text_secondary,
-        true,
-    );
+    let uk = config.language == crate::i18n::Lang::Uk;
+    let hist_title = if uk { "Історія" } else { "History" };
+    renderer.draw_text(pixmap, hist_title, cx, y + 10.0 * s, 12.0 * s, palette.text_secondary, true);
+    let htw = renderer.measure_text(hist_title, 12.0 * s, true);
+
+    // 24h / 7d toggle pills next to title
+    for (idx, (hrs, lbl)) in [(24i64, if uk { "24г" } else { "24h" }), (168i64, if uk { "7д" } else { "7d" })].iter().enumerate() {
+        let bw = 28.0 * s;
+        let bx = cx + htw + 8.0 * s + idx as f32 * (bw + 4.0 * s);
+        let br = RectF { x: bx, y: y + 8.0 * s, w: bw, h: 16.0 * s };
+        let act = FlyoutAction::DetailRange(q.id.clone(), *hrs);
+        let active = hours == *hrs;
+        let hov = hover_action == Some(&act);
+        fill_rounded_rect(
+            pixmap,
+            br.x,
+            br.y,
+            br.w,
+            br.h,
+            radius::XS * s,
+            if active { palette.accent_bg } else if hov { palette.hover } else { palette.badge_bg },
+        );
+        let lw = renderer.measure_text(lbl, 9.5 * s, active);
+        renderer.draw_text(
+            pixmap,
+            lbl,
+            br.x + (br.w - lw) * 0.5,
+            br.y + 2.5 * s,
+            9.5 * s,
+            if active { palette.success } else { palette.text_muted },
+            active,
+        );
+        layout.buttons.push((br, act));
+    }
 
     let t = tr(config.language);
     let primary_id = q.windows.first().map(|w| w.id.as_str()).unwrap_or("primary");
     let primary_pct = q.windows.first().map(|w| w.remaining_percent).unwrap_or(0.0);
-    let samples = history.recent_for_window(&q.id, primary_id, 24);
+    let samples = history.recent_for_window(&q.id, primary_id, hours);
 
     // ETA forecast badge in top-right of history card (real history only!)
     if let Some((rate_hr, eta_mins)) = history.estimate_exhaustion(&q.id, primary_id, primary_pct) {
@@ -900,6 +1136,7 @@ fn render_settings(
     pixmap: &mut Pixmap,
     renderer: &Renderer,
     config: &AppConfig,
+    tab: SettingsTab,
     palette: &ThemePalette,
     hover_action: Option<&FlyoutAction>,
     pressed_action: Option<&FlyoutAction>,
@@ -914,135 +1151,206 @@ fn render_settings(
 ) {
     let _ = pressed_action;
     let t = tr(config.language);
-    let row_h = 31.0 * s;
-    let gap = 5.0 * s;
+    let uk = config.language == crate::i18n::Lang::Uk;
+    let row_h = 34.0 * s;
+    let gap = 6.0 * s;
     let half_w = (content_w - gap) * 0.5;
     let third_w = (content_w - gap * 2.0) / 3.0;
 
-    // 1. GENERAL (2x2 compact grid)
-    renderer.draw_text(pixmap, t.general, pad + 2.0 * s, y, 9.8 * s, palette.text_muted, true);
-    y += 14.0 * s;
+    // 4-Tab Segmented Navigation Bar (Appearance | Taskbar | Data | System)
+    let tab_h = 28.0 * s;
+    fill_rounded_rect(pixmap, pad, y, content_w, tab_h, radius::SM * s, palette.surface);
+    stroke_rounded_rect(pixmap, pad, y, content_w, tab_h, radius::SM * s, 1.0, palette.border_subtle);
+    let tabs = [
+        (SettingsTab::Appearance, if uk { "Вигляд" } else { "Style" }),
+        (SettingsTab::Taskbar, if uk { "Таскбар" } else { "Taskbar" }),
+        (SettingsTab::Data, if uk { "Дані" } else { "Data" }),
+        (SettingsTab::System, if uk { "Система" } else { "System" }),
+    ];
+    let tab_w = (content_w - 6.0 * s) / 4.0;
+    for (i, (tb, label)) in tabs.iter().enumerate() {
+        let tx = pad + 3.0 * s + i as f32 * tab_w;
+        let tr_rect = RectF { x: tx, y: y + 3.0 * s, w: tab_w, h: tab_h - 6.0 * s };
+        let act = FlyoutAction::SettingsTab(*tb);
+        let active = tab == *tb;
+        let hov = hover_action == Some(&act);
+        if active || hov {
+            fill_rounded_rect(
+                pixmap,
+                tr_rect.x,
+                tr_rect.y,
+                tr_rect.w,
+                tr_rect.h,
+                radius::XS * s,
+                if active { palette.accent_bg } else { palette.hover },
+            );
+        }
+        let lw = renderer.measure_text(label, 11.0 * s, active);
+        renderer.draw_text(
+            pixmap,
+            label,
+            tr_rect.x + (tr_rect.w - lw) * 0.5,
+            tr_rect.y + 4.0 * s,
+            11.0 * s,
+            if active { palette.text_primary } else { palette.text_secondary },
+            active,
+        );
+        layout.buttons.push((tr_rect, act));
+    }
+    y += tab_h + 12.0 * s;
 
-    let r_auto = RectF { x: pad, y, w: half_w, h: row_h };
-    draw_toggle_row(pixmap, renderer, r_auto, if config.language == crate::i18n::Lang::Uk { "Автозапуск" } else { "Autostart" }, config.autostart, palette, s, hover_action == Some(&FlyoutAction::ToggleAutostart));
-    layout.buttons.push((r_auto, FlyoutAction::ToggleAutostart));
+    match tab {
+        SettingsTab::Appearance => {
+            let r_style = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_style, t.style_row, &format!("{}  ›", config.style_preset.label()), palette, s, hover_action == Some(&FlyoutAction::OpenStylePicker));
+            layout.buttons.push((r_style, FlyoutAction::OpenStylePicker));
+            y += row_h + 6.0 * s;
 
-    let r_lang = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_lang, if config.language == crate::i18n::Lang::Uk { "Мова" } else { "Lang" }, config.language.label(), palette, s, hover_action == Some(&FlyoutAction::CycleLanguage));
-    layout.buttons.push((r_lang, FlyoutAction::CycleLanguage));
-    y += row_h + 4.0 * s;
+            let r_theme = RectF { x: pad, y, w: content_w, h: row_h };
+            let theme_lbl = match config.theme_mode {
+                ThemeMode::System => t.theme_system,
+                ThemeMode::Dark => t.theme_dark,
+                ThemeMode::Light => t.theme_light,
+            };
+            draw_value_row(pixmap, renderer, r_theme, t.theme_row, theme_lbl, palette, s, hover_action == Some(&FlyoutAction::CycleTheme));
+            layout.buttons.push((r_theme, FlyoutAction::CycleTheme));
+            y += row_h + 6.0 * s;
 
-    let r_notif = RectF { x: pad, y, w: half_w, h: row_h };
-    draw_toggle_row(pixmap, renderer, r_notif, if config.language == crate::i18n::Lang::Uk { "Тости 20/10%" } else { "Toasts" }, config.notifications_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleNotifications));
-    layout.buttons.push((r_notif, FlyoutAction::ToggleNotifications));
+            let r_acc = RectF { x: pad, y, w: half_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_acc, t.accent_row, config.accent_override.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleAccent));
+            layout.buttons.push((r_acc, FlyoutAction::CycleAccent));
 
-    let r_hk = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
-    draw_toggle_row(pixmap, renderer, r_hk, "Ctrl+Shift+Q", config.hotkey_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleHotkey));
-    layout.buttons.push((r_hk, FlyoutAction::ToggleHotkey));
-    y += row_h + 9.0 * s;
+            let r_rad = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_rad, t.radius_row, config.radius_override.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleRadius));
+            layout.buttons.push((r_rad, FlyoutAction::CycleRadius));
+            y += row_h + 6.0 * s;
 
-    // 2. APPEARANCE & CUSTOMIZATION
-    renderer.draw_text(pixmap, t.appearance, pad + 2.0 * s, y, 9.8 * s, palette.text_muted, true);
-    y += 14.0 * s;
+            let r_op = RectF { x: pad, y, w: half_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_op, if uk { "Прозорість" } else { "Opacity" }, &format!("{}%", config.panel_opacity), palette, s, hover_action == Some(&FlyoutAction::CyclePanelOpacity));
+            layout.buttons.push((r_op, FlyoutAction::CyclePanelOpacity));
 
-    let r_style = RectF { x: pad, y, w: content_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_style, t.style_row, &format!("{}  ›", config.style_preset.label()), palette, s, hover_action == Some(&FlyoutAction::OpenStylePicker));
-    layout.buttons.push((r_style, FlyoutAction::OpenStylePicker));
-    y += row_h + 4.0 * s;
+            let r_bold = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_bold, if uk { "Жирні цифри" } else { "Bold %" }, config.bold_numbers, palette, s, hover_action == Some(&FlyoutAction::ToggleBoldNumbers));
+            layout.buttons.push((r_bold, FlyoutAction::ToggleBoldNumbers));
+        }
+        SettingsTab::Taskbar => {
+            let r_mode = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_mode, t.taskbar_mode, config.display_mode.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleDisplayMode));
+            layout.buttons.push((r_mode, FlyoutAction::CycleDisplayMode));
+            y += row_h + 6.0 * s;
 
-    let r_theme = RectF { x: pad, y, w: half_w, h: row_h };
-    let theme_lbl = match config.theme_mode {
-        ThemeMode::System => t.theme_system,
-        ThemeMode::Dark => t.theme_dark,
-        ThemeMode::Light => t.theme_light,
-    };
-    draw_value_row(pixmap, renderer, r_theme, if config.language == crate::i18n::Lang::Uk { "Тема" } else { "Theme" }, theme_lbl, palette, s, hover_action == Some(&FlyoutAction::CycleTheme));
-    layout.buttons.push((r_theme, FlyoutAction::CycleTheme));
+            // Offset row with - / value (click to reset 0) / +
+            fill_rounded_rect(pixmap, pad, y, content_w, row_h, radius::SM * s, palette.surface);
+            stroke_rounded_rect(pixmap, pad, y, content_w, row_h, radius::SM * s, 1.0, palette.border_subtle);
+            renderer.draw_text(pixmap, t.offset_row, pad + 12.0 * s, y + 9.5 * s, 12.2 * s, palette.text_primary, false);
+            let bsz = 22.0 * s;
+            let plus_r = RectF { x: pad + content_w - 8.0 * s - bsz, y: y + (row_h - bsz) * 0.5, w: bsz, h: bsz };
+            let minus_r = RectF { x: plus_r.x - 46.0 * s - bsz, y: plus_r.y, w: bsz, h: bsz };
+            let reset_r = RectF { x: minus_r.x + bsz, y: plus_r.y, w: 46.0 * s, h: bsz };
+            draw_vec_button(pixmap, renderer, minus_r, VectorIcon::Minus, palette, s, hover_action == Some(&FlyoutAction::OffsetMinus), false);
+            draw_vec_button(pixmap, renderer, plus_r, VectorIcon::Plus, palette, s, hover_action == Some(&FlyoutAction::OffsetPlus), false);
+            let off_txt = format!("{}px", config.x_offset);
+            let ow = renderer.measure_text(&off_txt, 11.5 * s, true);
+            renderer.draw_text(pixmap, &off_txt, reset_r.x + (reset_r.w - ow) * 0.5, y + 10.0 * s, 11.5 * s, palette.text_secondary, true);
+            layout.buttons.push((minus_r, FlyoutAction::OffsetMinus));
+            layout.buttons.push((reset_r, FlyoutAction::OffsetReset));
+            layout.buttons.push((plus_r, FlyoutAction::OffsetPlus));
+            y += row_h + 6.0 * s;
 
-    let r_mode = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_mode, if config.language == crate::i18n::Lang::Uk { "Бар" } else { "Bar" }, config.display_mode.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleDisplayMode));
-    layout.buttons.push((r_mode, FlyoutAction::CycleDisplayMode));
-    y += row_h + 4.0 * s;
+            let r_qv = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_qv, if uk { "Quick View при наведенні" } else { "Quick View on Hover" }, config.quickview_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleQuickView));
+            layout.buttons.push((r_qv, FlyoutAction::ToggleQuickView));
+            y += row_h + 10.0 * s;
 
-    let r_acc = RectF { x: pad, y, w: half_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_acc, t.accent_row, config.accent_override.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleAccent));
-    layout.buttons.push((r_acc, FlyoutAction::CycleAccent));
+            renderer.draw_text(pixmap, t.providers_sec, pad + 2.0 * s, y, 9.8 * s, palette.text_muted, true);
+            y += 15.0 * s;
 
-    let r_rad = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_rad, t.radius_row, config.radius_override.label_uk(), palette, s, hover_action == Some(&FlyoutAction::CycleRadius));
-    layout.buttons.push((r_rad, FlyoutAction::CycleRadius));
-    y += row_h + 4.0 * s;
+            let r_cdx = RectF { x: pad, y, w: third_w, h: row_h };
+            let act_cdx = FlyoutAction::ToggleProvider("codex".into());
+            draw_compact_chip(pixmap, renderer, r_cdx, if config.show_codex { "Codex · On" } else { "Codex · Off" }, config.show_codex, palette, s, hover_action == Some(&act_cdx));
+            layout.buttons.push((r_cdx, act_cdx));
 
-    // Offset row
-    fill_rounded_rect(pixmap, pad, y, content_w, row_h, radius::SM * s, palette.surface);
-    stroke_rounded_rect(pixmap, pad, y, content_w, row_h, radius::SM * s, 1.0, palette.border_subtle);
-    renderer.draw_text(pixmap, t.offset_row, pad + 12.0 * s, y + 8.0 * s, 12.0 * s, palette.text_primary, false);
-    let bsz = 21.0 * s;
-    let plus_r = RectF { x: pad + content_w - 8.0 * s - bsz, y: y + (row_h - bsz) * 0.5, w: bsz, h: bsz };
-    let minus_r = RectF { x: plus_r.x - 42.0 * s - bsz, y: plus_r.y, w: bsz, h: bsz };
-    draw_vec_button(pixmap, renderer, minus_r, VectorIcon::Minus, palette, s, hover_action == Some(&FlyoutAction::OffsetMinus), false);
-    draw_vec_button(pixmap, renderer, plus_r, VectorIcon::Plus, palette, s, hover_action == Some(&FlyoutAction::OffsetPlus), false);
-    let off_txt = format!("{}px", config.x_offset);
-    let ow = renderer.measure_text(&off_txt, 11.2 * s, true);
-    renderer.draw_text(pixmap, &off_txt, minus_r.x + bsz + (42.0 * s - ow) * 0.5, y + 8.5 * s, 11.2 * s, palette.text_secondary, true);
-    layout.buttons.push((minus_r, FlyoutAction::OffsetMinus));
-    layout.buttons.push((plus_r, FlyoutAction::OffsetPlus));
-    y += row_h + 9.0 * s;
+            let r_agy = RectF { x: pad + third_w + gap, y, w: third_w, h: row_h };
+            let act_agy = FlyoutAction::ToggleProvider("antigravity".into());
+            draw_compact_chip(pixmap, renderer, r_agy, if config.show_antigravity { "AGY · On" } else { "AGY · Off" }, config.show_antigravity, palette, s, hover_action == Some(&act_agy));
+            layout.buttons.push((r_agy, act_agy));
 
-    // 3. PROVIDERS (Show/Hide + Order Swap)
-    renderer.draw_text(pixmap, t.providers_sec, pad + 2.0 * s, y, 9.8 * s, palette.text_muted, true);
-    y += 14.0 * s;
+            let r_swap = RectF { x: pad + (third_w + gap) * 2.0, y, w: third_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_swap, if config.swap_providers { "AGY → CDX" } else { "CDX → AGY" }, false, palette, s, hover_action == Some(&FlyoutAction::SwapProviders));
+            layout.buttons.push((r_swap, FlyoutAction::SwapProviders));
+        }
+        SettingsTab::Data => {
+            let r_int = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_int, t.refresh_interval, &format!("{} {}", config.refresh_interval_secs / 60, if uk { "хв" } else { "min" }), palette, s, hover_action == Some(&FlyoutAction::CycleInterval));
+            layout.buttons.push((r_int, FlyoutAction::CycleInterval));
+            y += row_h + 6.0 * s;
 
-    let r_cdx = RectF { x: pad, y, w: third_w, h: row_h };
-    let act_cdx = FlyoutAction::ToggleProvider("codex".into());
-    draw_compact_chip(pixmap, renderer, r_cdx, if config.show_codex { "Codex · On" } else { "Codex · Off" }, config.show_codex, palette, s, hover_action == Some(&act_cdx));
-    layout.buttons.push((r_cdx, act_cdx));
+            let r_notif = RectF { x: pad, y, w: half_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_notif, if uk { "Тости 20/10%" } else { "Toasts" }, config.notifications_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleNotifications));
+            layout.buttons.push((r_notif, FlyoutAction::ToggleNotifications));
 
-    let r_agy = RectF { x: pad + third_w + gap, y, w: third_w, h: row_h };
-    let act_agy = FlyoutAction::ToggleProvider("antigravity".into());
-    draw_compact_chip(pixmap, renderer, r_agy, if config.show_antigravity { "AGY · On" } else { "AGY · Off" }, config.show_antigravity, palette, s, hover_action == Some(&act_agy));
-    layout.buttons.push((r_agy, act_agy));
+            let r_dnd = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_dnd, if uk { "Тихий режим" } else { "Quiet DND" }, config.quiet_mode, palette, s, hover_action == Some(&FlyoutAction::ToggleQuietMode));
+            layout.buttons.push((r_dnd, FlyoutAction::ToggleQuietMode));
+            y += row_h + 6.0 * s;
 
-    let r_swap = RectF { x: pad + (third_w + gap) * 2.0, y, w: third_w, h: row_h };
-    draw_compact_chip(pixmap, renderer, r_swap, if config.swap_providers { "AGY → CDX" } else { "CDX → AGY" }, false, palette, s, hover_action == Some(&FlyoutAction::SwapProviders));
-    layout.buttons.push((r_swap, FlyoutAction::SwapProviders));
-    y += row_h + 9.0 * s;
+            let r_hist = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_hist, t.history_collect, config.history_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleHistory));
+            layout.buttons.push((r_hist, FlyoutAction::ToggleHistory));
+            y += row_h + 6.0 * s;
 
-    // 4. DATA, UPDATES & BACKUP
-    renderer.draw_text(pixmap, t.data_sec, pad + 2.0 * s, y, 9.8 * s, palette.text_muted, true);
-    y += 14.0 * s;
+            let r_csv = RectF { x: pad, y, w: half_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_csv, if uk { "Експорт CSV" } else { "Export CSV" }, false, palette, s, hover_action == Some(&FlyoutAction::ExportHistoryCsv));
+            layout.buttons.push((r_csv, FlyoutAction::ExportHistoryCsv));
 
-    let r_int = RectF { x: pad, y, w: half_w, h: row_h };
-    draw_value_row(pixmap, renderer, r_int, if config.language == crate::i18n::Lang::Uk { "Інтервал" } else { "Interval" }, &format!("{}m", config.refresh_interval_secs / 60), palette, s, hover_action == Some(&FlyoutAction::CycleInterval));
-    layout.buttons.push((r_int, FlyoutAction::CycleInterval));
+            let r_clear = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_clear, if uk { "Очистити історію" } else { "Clear History" }, false, palette, s, hover_action == Some(&FlyoutAction::ClearHistory));
+            layout.buttons.push((r_clear, FlyoutAction::ClearHistory));
+        }
+        SettingsTab::System => {
+            let r_auto = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_auto, t.autostart, config.autostart, palette, s, hover_action == Some(&FlyoutAction::ToggleAutostart));
+            layout.buttons.push((r_auto, FlyoutAction::ToggleAutostart));
+            y += row_h + 6.0 * s;
 
-    let r_hist = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
-    draw_toggle_row(pixmap, renderer, r_hist, t.history_collect, config.history_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleHistory));
-    layout.buttons.push((r_hist, FlyoutAction::ToggleHistory));
-    y += row_h + 4.0 * s;
+            let r_lang = RectF { x: pad, y, w: half_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_lang, if uk { "Мова" } else { "Lang" }, config.language.label(), palette, s, hover_action == Some(&FlyoutAction::CycleLanguage));
+            layout.buttons.push((r_lang, FlyoutAction::CycleLanguage));
 
-    let r_clear = RectF { x: pad, y, w: third_w, h: row_h };
-    draw_compact_chip(pixmap, renderer, r_clear, t.clear_btn, false, palette, s, hover_action == Some(&FlyoutAction::ClearHistory));
-    layout.buttons.push((r_clear, FlyoutAction::ClearHistory));
+            let r_hk = RectF { x: pad + half_w + gap, y, w: half_w, h: row_h };
+            draw_toggle_row(pixmap, renderer, r_hk, "Ctrl+Shift+Q", config.hotkey_enabled, palette, s, hover_action == Some(&FlyoutAction::ToggleHotkey));
+            layout.buttons.push((r_hk, FlyoutAction::ToggleHotkey));
+            y += row_h + 6.0 * s;
 
-    let upd_lbl = match update_state {
-        UpdateState::Idle => t.check_updates.to_string(),
-        UpdateState::Checking => "...".to_string(),
-        UpdateState::UpToDate => if config.language == crate::i18n::Lang::Uk { "Актуально" } else { "Latest" }.to_string(),
-        UpdateState::Available(v) => format!("v{} ›", v),
-        UpdateState::Failed => if config.language == crate::i18n::Lang::Uk { "Помилка" } else { "Retry" }.to_string(),
-    };
-    let r_upd = RectF { x: pad + third_w + gap, y, w: third_w, h: row_h };
-    draw_compact_chip(pixmap, renderer, r_upd, &upd_lbl, matches!(update_state, UpdateState::Available(_)), palette, s, hover_action == Some(&FlyoutAction::CheckUpdates));
-    layout.buttons.push((r_upd, FlyoutAction::CheckUpdates));
+            let upd_lbl = match update_state {
+                UpdateState::Idle => if uk { "Оновлення" } else { "Updates" }.to_string(),
+                UpdateState::Checking => "...".to_string(),
+                UpdateState::UpToDate => if uk { "Актуально" } else { "Latest" }.to_string(),
+                UpdateState::Available(v) => format!("v{} ›", v),
+                UpdateState::Failed => if uk { "Помилка" } else { "Retry" }.to_string(),
+            };
+            let r_upd = RectF { x: pad, y, w: third_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_upd, &upd_lbl, matches!(update_state, UpdateState::Available(_)), palette, s, hover_action == Some(&FlyoutAction::CheckUpdates));
+            layout.buttons.push((r_upd, FlyoutAction::CheckUpdates));
 
-    let r_bak = RectF { x: pad + (third_w + gap) * 2.0, y, w: third_w, h: row_h };
-    draw_compact_chip(pixmap, renderer, r_bak, t.backup_btn, false, palette, s, hover_action == Some(&FlyoutAction::ExportBackup));
-    layout.buttons.push((r_bak, FlyoutAction::ExportBackup));
+            let r_bak = RectF { x: pad + third_w + gap, y, w: third_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_bak, t.backup_btn, false, palette, s, hover_action == Some(&FlyoutAction::ExportBackup));
+            layout.buttons.push((r_bak, FlyoutAction::ExportBackup));
 
-    // Compact footer: version / backup note left + subtle secondary Quit action right
+            let r_rst = RectF { x: pad + (third_w + gap) * 2.0, y, w: third_w, h: row_h };
+            draw_compact_chip(pixmap, renderer, r_rst, if uk { "Скинути" } else { "Reset" }, false, palette, s, hover_action == Some(&FlyoutAction::ResetSettings));
+            layout.buttons.push((r_rst, FlyoutAction::ResetSettings));
+            y += row_h + 6.0 * s;
+
+            let r_repo = RectF { x: pad, y, w: content_w, h: row_h };
+            draw_value_row(pixmap, renderer, r_repo, "GitHub", "Kokos96/QUOTRA ›", palette, s, hover_action == Some(&FlyoutAction::OpenRepo));
+            layout.buttons.push((r_repo, FlyoutAction::OpenRepo));
+        }
+    }
+
+    // Compact footer: version / status note left + subtle secondary Quit action right
     stroke_line(pixmap, pad, hf - 34.0 * s, pad + content_w, hf - 34.0 * s, 1.0, palette.border_subtle);
-    let foot_left = backup_note.unwrap_or("QUOTRA v1.0.0");
+    let foot_left = backup_note.unwrap_or("QUOTRA v1.0.0 · MIT");
     renderer.draw_text(pixmap, foot_left, pad, hf - 24.0 * s, 10.8 * s, if backup_note.is_some() { palette.success } else { palette.text_muted }, false);
 
     let quit_txt = t.quit_btn;

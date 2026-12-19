@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(dead_code)]
 
 mod config;
 mod history;
@@ -28,12 +29,12 @@ mod win_app {
         QuotaProvider,
     };
     use crate::ui::flyout::win::{apply_flyout, prepare_flyout};
-    use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView};
+    use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView, SettingsTab};
     use crate::ui::quickview::win::{apply_quickview, prepare_quickview};
     use crate::ui::render::Renderer;
     use crate::ui::taskbar::win::{apply_taskbar_pill, prepare_taskbar_pill};
     use crate::ui::taskbar::{PillInteraction, TaskbarAnchor};
-    use crate::updater::{check_latest_release, open_releases_page, UpdateState};
+    use crate::updater::{check_latest_release, open_releases_page, open_url, UpdateState};
     use std::cell::RefCell;
     use std::sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -51,7 +52,7 @@ mod win_app {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_CONTROL,
-        MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+        MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_F5, VK_LEFT, VK_RIGHT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -239,6 +240,11 @@ mod win_app {
             let history_enabled = Arc::new(AtomicBool::new(config.history_enabled));
             let refreshing = Arc::new(AtomicBool::new(false));
             let hk_enabled = config.hotkey_enabled;
+            let initial_view = if config.onboarding_done {
+                FlyoutView::Overview
+            } else {
+                FlyoutView::Welcome
+            };
 
             let state = SharedState {
                 quotas: quotas.clone(),
@@ -259,7 +265,7 @@ mod win_app {
                 pill_pressed: false,
                 quickview_open: false,
                 flyout_open: false,
-                view: FlyoutView::Overview,
+                view: initial_view,
                 flyout_hover: None,
                 flyout_pressed: None,
                 flyout_layout: FlyoutLayout::default(),
@@ -426,7 +432,7 @@ mod win_app {
         let prepared = APP.with(|cell| {
             let Ok(mut b) = cell.try_borrow_mut() else { return None };
             let app = b.as_mut()?;
-            if app.flyout_open || !app.pill_hovered {
+            if app.flyout_open || !app.pill_hovered || !app.config.quickview_enabled {
                 return None;
             }
             let anchor = app.last_anchor?;
@@ -771,11 +777,11 @@ mod win_app {
                 APP.with(|cell| {
                     if let Ok(mut b) = cell.try_borrow_mut() {
                         if let Some(app) = b.as_mut() {
-                            let to_overview = app.view == FlyoutView::Settings;
+                            let to_overview = matches!(app.view, FlyoutView::Settings(_));
                             app.view = if to_overview {
                                 FlyoutView::Overview
                             } else {
-                                FlyoutView::Settings
+                                FlyoutView::Settings(SettingsTab::Appearance)
                             };
                             app.view_slide_dir = if to_overview { -1 } else { 1 };
                             app.view_changed_at = Some(std::time::Instant::now());
@@ -784,6 +790,35 @@ mod win_app {
                         }
                     }
                 });
+                redraw_flyout();
+                ensure_anim_timer();
+            }
+            FlyoutAction::SettingsTab(tab) => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.view = FlyoutView::Settings(tab);
+                            app.flyout_hover = None;
+                            app.backup_note = None;
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::FinishOnboarding => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.onboarding_done = true;
+                            app.config.save();
+                            app.view = FlyoutView::Overview;
+                            app.view_slide_dir = 1;
+                            app.view_changed_at = Some(std::time::Instant::now());
+                            app.flyout_hover = None;
+                        }
+                    }
+                });
+                redraw_pill();
                 redraw_flyout();
                 ensure_anim_timer();
             }
@@ -805,7 +840,7 @@ mod win_app {
                 APP.with(|cell| {
                     if let Ok(mut b) = cell.try_borrow_mut() {
                         if let Some(app) = b.as_mut() {
-                            app.view = FlyoutView::ProviderDetail(pid);
+                            app.view = FlyoutView::ProviderDetail(pid, 24);
                             app.view_slide_dir = 1;
                             app.view_changed_at = Some(std::time::Instant::now());
                             app.flyout_hover = None;
@@ -814,6 +849,25 @@ mod win_app {
                 });
                 redraw_flyout();
                 ensure_anim_timer();
+            }
+            FlyoutAction::DetailRange(pid, hours) => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.view = FlyoutView::ProviderDetail(pid, hours);
+                            app.flyout_hover = None;
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::OpenProviderService(pid) => {
+                let url = match pid.as_str() {
+                    "codex" => "https://chatgpt.com/codex",
+                    "antigravity" => "https://antigravity.google",
+                    _ => "https://github.com/Kokos96/QUOTRA",
+                };
+                open_url(url);
             }
             FlyoutAction::ToggleAutostart => {
                 APP.with(|cell| {
@@ -967,6 +1021,99 @@ mod win_app {
                     }
                 });
                 redraw_flyout();
+            }
+            FlyoutAction::ToggleQuietMode => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.quiet_mode = !app.config.quiet_mode;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleQuickView => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.quickview_enabled = !app.config.quickview_enabled;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::CyclePanelOpacity => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.cycle_panel_opacity();
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ToggleBoldNumbers => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.bold_numbers = !app.config.bold_numbers;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::OffsetReset => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.x_offset = 0;
+                            app.config.save();
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::ExportHistoryCsv => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            let ok = app.history.read().ok().and_then(|h| h.export_csv()).is_some();
+                            if ok {
+                                app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
+                                    "CSV збережено у Downloads".into()
+                                } else {
+                                    "CSV saved to Downloads".into()
+                                });
+                            }
+                        }
+                    }
+                });
+                redraw_flyout();
+            }
+            FlyoutAction::ResetSettings => {
+                APP.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(app) = b.as_mut() {
+                            app.config.reset_to_defaults();
+                            app.config.save();
+                            app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
+                                "Налаштування скинуто".into()
+                            } else {
+                                "Settings reset".into()
+                            });
+                        }
+                    }
+                });
+                redraw_pill();
+                redraw_flyout();
+            }
+            FlyoutAction::OpenRepo => {
+                open_url("https://github.com/Kokos96/QUOTRA");
             }
             FlyoutAction::ToggleHotkey => {
                 let reg_info = APP.with(|cell| {
@@ -1217,7 +1364,8 @@ mod win_app {
                     let is_ref = app.refreshing.load(Ordering::Relaxed);
                     let mut toasts = Vec::new();
                     if !is_ref && !raw.is_empty() {
-                        toasts = app.notif_engine.evaluate(&raw, app.config.notifications_enabled, app.config.language);
+                        let toasts_on = app.config.notifications_enabled && !app.config.quiet_mode;
+                        toasts = app.notif_engine.evaluate(&raw, toasts_on, app.config.language);
                         if app.flyout_open {
                             app.tween_started_at = Some(std::time::Instant::now());
                         } else {
@@ -1318,8 +1466,52 @@ mod win_app {
                 LRESULT(0)
             }
             WM_KEYDOWN => {
-                if wparam.0 as u16 == VK_ESCAPE.0 {
-                    hide_flyout(true);
+                let vk = wparam.0 as u16;
+                if vk == VK_ESCAPE.0 {
+                    let back = APP.with(|c| {
+                        c.try_borrow().ok().and_then(|b| {
+                            b.as_ref().map(|a| match a.view {
+                                FlyoutView::StylePicker(_) => Some(FlyoutAction::ToggleSettings),
+                                FlyoutView::Settings(_) | FlyoutView::ProviderDetail(_, _) => {
+                                    Some(FlyoutAction::BackToOverview)
+                                }
+                                _ => None,
+                            })
+                        })
+                    });
+                    if let Some(Some(act)) = back {
+                        handle_flyout_action(act);
+                    } else {
+                        hide_flyout(true);
+                    }
+                } else if vk == VK_F5.0 || vk == b'R' as u16 {
+                    trigger_refresh();
+                } else if vk == VK_LEFT.0 || vk == VK_RIGHT.0 {
+                    let nav = APP.with(|c| {
+                        c.try_borrow().ok().and_then(|b| {
+                            b.as_ref().and_then(|a| match a.view {
+                                FlyoutView::StylePicker(p) => {
+                                    let next = if vk == VK_RIGHT.0 { (p + 1) % 3 } else { (p + 2) % 3 };
+                                    Some(FlyoutAction::StylePickerPage(next))
+                                }
+                                FlyoutView::Settings(tab) => {
+                                    let order = [
+                                        SettingsTab::Appearance,
+                                        SettingsTab::Taskbar,
+                                        SettingsTab::Data,
+                                        SettingsTab::System,
+                                    ];
+                                    let idx = order.iter().position(|t| *t == tab).unwrap_or(0);
+                                    let next = if vk == VK_RIGHT.0 { (idx + 1) % 4 } else { (idx + 3) % 4 };
+                                    Some(FlyoutAction::SettingsTab(order[next]))
+                                }
+                                _ => None,
+                            })
+                        })
+                    });
+                    if let Some(act) = nav {
+                        handle_flyout_action(act);
+                    }
                 }
                 LRESULT(0)
             }
@@ -1481,9 +1673,13 @@ mod qa_render_tests {
             ("overview_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Overview),
             ("overview_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Overview),
             ("overview_critical_dark.png", &quotas_crit, ThemePalette::dark(), FlyoutView::Overview),
-            ("detail_codex_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::ProviderDetail("codex".into())),
-            ("settings_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings),
-            ("settings_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Settings),
+            ("welcome_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Welcome),
+            ("detail_codex_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::ProviderDetail("codex".into(), 24)),
+            ("settings_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance)),
+            ("settings_taskbar_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Taskbar)),
+            ("settings_data_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Data)),
+            ("settings_system_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::System)),
+            ("settings_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance)),
             ("style_picker_dark.png", &quotas_ok, ThemePalette::resolve_preset(crate::ui::theme::ThemeMode::Dark, crate::ui::theme::StylePreset::Fluent), FlyoutView::StylePicker(0)),
         ];
 
