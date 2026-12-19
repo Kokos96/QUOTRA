@@ -116,6 +116,7 @@ impl DecodedImage {
 pub struct Renderer {
     pub font_regular: Option<FontArc>,
     pub font_semibold: Option<FontArc>,
+    pub font_mono: Option<FontArc>,
     pub font_fluent_icons: Option<FontArc>,
     logo_white: DecodedImage,
     logo_dark: DecodedImage,
@@ -142,6 +143,15 @@ impl Renderer {
         ])
         .or_else(|| regular.clone());
 
+        let mono = load_system_font(&[
+            "C:\\Windows\\Fonts\\consola.ttf",
+            "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+            "C:\\Windows\\Fonts\\lucon.ttf",
+            "/mnt/c/Windows/Fonts/consola.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ])
+        .or_else(|| regular.clone());
+
         let fluent_icons = load_system_font(&[
             "C:\\Windows\\Fonts\\SegoeIcons.ttf",
             "C:\\Windows\\Fonts\\segmdl2.ttf",
@@ -152,6 +162,7 @@ impl Renderer {
         Self {
             font_regular: regular,
             font_semibold: semibold,
+            font_mono: mono,
             font_fluent_icons: fluent_icons,
             logo_white: DecodedImage::from_png(LOGO_WHITE_PNG),
             logo_dark: DecodedImage::from_png(LOGO_DARK_PNG),
@@ -159,6 +170,69 @@ impl Renderer {
             icon_antigravity: DecodedImage::from_png(ICON_ANTIGRAVITY_PNG),
             icon_claude: DecodedImage::from_png(ICON_CLAUDE_PNG),
         }
+    }
+
+    pub fn draw_mono(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+    ) {
+        let Some(font) = self.font_mono.as_ref() else {
+            self.draw_text(pixmap, text, x, y, size, color, false);
+            return;
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        let ascent = scaled.ascent();
+        let mut caret_x = x;
+        let baseline_y = y + ascent;
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        for ch in text.chars() {
+            let id = scaled.glyph_id(ch);
+            let glyph = id.with_scale_and_position(
+                PxScale::from(size),
+                ab_glyph::point(caret_x, baseline_y),
+            );
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, v| {
+                    let cov = (v * ca).clamp(0.0, 1.0);
+                    if cov <= 0.004 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    let inv = 1.0 - cov;
+                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                });
+            }
+            caret_x += scaled.h_advance(id);
+        }
+    }
+
+    pub fn measure_mono(&self, text: &str, size: f32) -> f32 {
+        let Some(font) = self.font_mono.as_ref() else {
+            return self.measure_text(text, size, false);
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
     }
 
     pub fn draw_fluent_glyph(
@@ -225,17 +299,41 @@ impl Renderer {
         rotation: f32,
         active: bool,
     ) {
-        // For Fluent (default), use native Windows 11 Segoe Fluent Icons font when not rotating!
-        if style == IconStyle::Fluent && rotation.abs() < 0.001 {
-            let ch = match icon {
-                VectorIcon::Pin => if active { '\u{E840}' } else { '\u{E718}' },
-                VectorIcon::Refresh => '\u{E72C}',
-                VectorIcon::Settings => '\u{E713}',
-                VectorIcon::Back => '\u{E72B}',
-                VectorIcon::ChevronRight => '\u{E76C}',
-                VectorIcon::Minus => '\u{E738}',
-                VectorIcon::Plus => '\u{E710}',
-                VectorIcon::Warning => '\u{E7BA}',
+        // Use official Windows 11 Segoe Fluent Icons with style-specific curated glyph sets!
+        if rotation.abs() < 0.001 {
+            let ch = match (style, icon) {
+                (IconStyle::Signature | IconStyle::Pure, VectorIcon::Pin) => {
+                    if active { '\u{E841}' } else { '\u{E840}' }
+                }
+                (IconStyle::Signature | IconStyle::Pure, VectorIcon::Refresh) => '\u{E895}',
+                (IconStyle::Signature | IconStyle::Pure, VectorIcon::Settings) => '\u{E9E9}',
+                (IconStyle::Signature | IconStyle::Pure, VectorIcon::Back) => '\u{E76B}',
+
+                (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Pin) => {
+                    if active { '\u{E840}' } else { '\u{E718}' }
+                }
+                (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Refresh) => '\u{E895}',
+                (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Settings) => '\u{E9E9}',
+                (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Back) => '\u{E72B}',
+
+                (IconStyle::Orbit, VectorIcon::Pin) => {
+                    if active { '\u{E840}' } else { '\u{E7C8}' }
+                }
+                (IconStyle::Orbit, VectorIcon::Refresh) => '\u{E895}',
+                (IconStyle::Orbit, VectorIcon::Settings) => '\u{E713}',
+                (IconStyle::Orbit, VectorIcon::Back) => '\u{E76B}',
+
+                (IconStyle::Dot, VectorIcon::Settings) => '\u{F0E2}',
+                (IconStyle::Dot, VectorIcon::Refresh) => '\u{E895}',
+
+                (_, VectorIcon::Pin) => if active { '\u{E840}' } else { '\u{E718}' },
+                (_, VectorIcon::Refresh) => '\u{E72C}',
+                (_, VectorIcon::Settings) => '\u{E713}',
+                (_, VectorIcon::Back) => '\u{E72B}',
+                (_, VectorIcon::ChevronRight) => '\u{E76C}',
+                (_, VectorIcon::Minus) => '\u{E738}',
+                (_, VectorIcon::Plus) => '\u{E710}',
+                (_, VectorIcon::Warning) => '\u{E7BA}',
             };
             if self.draw_fluent_glyph(pixmap, ch, cx, cy, size * 0.98, color) {
                 return;
@@ -568,6 +666,47 @@ pub fn stroke_line(
         paint.anti_alias = true;
         let stroke = Stroke {
             width,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
+/// Draws a smooth circular arc (for Orbit dual rings & Instrument semicircular gauges).
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_arc_ring(
+    pixmap: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    thickness: f32,
+    start_rad: f32,
+    sweep_rad: f32,
+    color: Color,
+) {
+    if sweep_rad.abs() < 0.01 {
+        return;
+    }
+    let steps = ((sweep_rad.abs() / 0.14).ceil() as usize).clamp(8, 48);
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let a = start_rad + sweep_rad * (i as f32 / steps as f32);
+        let px = cx + r * a.cos();
+        let py = cy + r * a.sin();
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width: thickness,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Stroke::default()
