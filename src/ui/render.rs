@@ -117,6 +117,8 @@ pub struct Renderer {
     pub font_regular: Option<FontArc>,
     pub font_semibold: Option<FontArc>,
     pub font_mono: Option<FontArc>,
+    pub font_serif: Option<FontArc>,
+    pub font_serif_bold: Option<FontArc>,
     pub font_fluent_icons: Option<FontArc>,
     logo_white: DecodedImage,
     logo_dark: DecodedImage,
@@ -152,6 +154,22 @@ impl Renderer {
         ])
         .or_else(|| regular.clone());
 
+        let serif = load_system_font(&[
+            "C:\\Windows\\Fonts\\georgia.ttf",
+            "C:\\Windows\\Fonts\\times.ttf",
+            "/mnt/c/Windows/Fonts/georgia.ttf",
+            "/mnt/c/Windows/Fonts/times.ttf",
+        ])
+        .or_else(|| regular.clone());
+
+        let serif_bold = load_system_font(&[
+            "C:\\Windows\\Fonts\\georgiab.ttf",
+            "C:\\Windows\\Fonts\\timesbd.ttf",
+            "/mnt/c/Windows/Fonts/georgiab.ttf",
+            "/mnt/c/Windows/Fonts/timesbd.ttf",
+        ])
+        .or_else(|| serif.clone());
+
         let fluent_icons = load_system_font(&[
             "C:\\Windows\\Fonts\\SegoeIcons.ttf",
             "C:\\Windows\\Fonts\\segmdl2.ttf",
@@ -163,6 +181,8 @@ impl Renderer {
             font_regular: regular,
             font_semibold: semibold,
             font_mono: mono,
+            font_serif: serif,
+            font_serif_bold: serif_bold,
             font_fluent_icons: fluent_icons,
             logo_white: DecodedImage::from_png(LOGO_WHITE_PNG),
             logo_dark: DecodedImage::from_png(LOGO_DARK_PNG),
@@ -230,6 +250,81 @@ impl Renderer {
     pub fn measure_mono(&self, text: &str, size: f32) -> f32 {
         let Some(font) = self.font_mono.as_ref() else {
             return self.measure_text(text, size, false);
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_serif(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        bold: bool,
+    ) {
+        let font_opt = if bold {
+            self.font_serif_bold.as_ref().or(self.font_serif.as_ref())
+        } else {
+            self.font_serif.as_ref()
+        };
+        let Some(font) = font_opt else {
+            self.draw_text(pixmap, text, x, y, size, color, bold);
+            return;
+        };
+        let scaled = font.as_scaled(PxScale::from(size));
+        let ascent = scaled.ascent();
+        let mut caret_x = x;
+        let baseline_y = y + ascent;
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        for ch in text.chars() {
+            let id = scaled.glyph_id(ch);
+            let glyph = id.with_scale_and_position(
+                PxScale::from(size),
+                ab_glyph::point(caret_x, baseline_y),
+            );
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, v| {
+                    let cov = (v * ca).clamp(0.0, 1.0);
+                    if cov <= 0.004 {
+                        return;
+                    }
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px < 0 || py < 0 || px >= pw || py >= ph {
+                        return;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    let inv = 1.0 - cov;
+                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                });
+            }
+            caret_x += scaled.h_advance(id);
+        }
+    }
+
+    pub fn measure_serif(&self, text: &str, size: f32, bold: bool) -> f32 {
+        let font_opt = if bold {
+            self.font_serif_bold.as_ref().or(self.font_serif.as_ref())
+        } else {
+            self.font_serif.as_ref()
+        };
+        let Some(font) = font_opt else {
+            return self.measure_text(text, size, bold);
         };
         let scaled = font.as_scaled(PxScale::from(size));
         text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
