@@ -1,5 +1,9 @@
 <div align="center">
-  <img src="logo/QUOTRA_White.png" alt="QUOTRA Logo" width="84" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/white/QUOTRA_White.png" />
+    <source media="(prefers-color-scheme: light)" srcset="logo/black/QUOTRA.png" />
+    <img src="logo/white/QUOTRA_White.png" alt="QUOTRA Logo" width="84" />
+  </picture>
   <h1>QUOTRA</h1>
   <p><strong>Native Windows 10 / 11 AI Usage &amp; Quota Control Center</strong></p>
   <p>Track OpenAI Codex and Google Antigravity limits directly in your Windows taskbar — even when all IDEs and terminals are closed.</p>
