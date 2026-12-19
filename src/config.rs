@@ -117,6 +117,16 @@ pub struct AppConfig {
     pub language: Lang,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default)]
+    pub quiet_mode: bool,
+    #[serde(default = "default_true")]
+    pub quickview_enabled: bool,
+    #[serde(default = "default_opacity")]
+    pub panel_opacity: u8,
+    #[serde(default = "default_true")]
+    pub bold_numbers: bool,
+    #[serde(default)]
+    pub onboarding_done: bool,
     #[serde(default = "default_true")]
     pub hotkey_enabled: bool,
     #[serde(default = "default_true")]
@@ -145,6 +155,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_opacity() -> u8 {
+    100
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -155,6 +169,11 @@ impl Default for AppConfig {
             radius_override: RadiusOverride::Auto,
             language: Lang::Uk,
             notifications_enabled: true,
+            quiet_mode: false,
+            quickview_enabled: true,
+            panel_opacity: 100,
+            bold_numbers: true,
+            onboarding_done: false,
             hotkey_enabled: true,
             show_codex: true,
             show_antigravity: true,
@@ -212,15 +231,35 @@ impl AppConfig {
         out
     }
 
+    pub fn cycle_panel_opacity(&mut self) {
+        self.panel_opacity = match self.panel_opacity {
+            100 => 95,
+            95 => 88,
+            _ => 100,
+        };
+    }
+
+    pub fn reset_to_defaults(&mut self) {
+        let auto = self.autostart;
+        *self = Self::default();
+        self.autostart = auto;
+        self.onboarding_done = true;
+    }
+
     pub fn load() -> Self {
         let Some(dir) = Self::data_dir() else {
             return Self::default();
         };
         let path = dir.join("config.json");
+        let existed = path.exists();
         let mut cfg = std::fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
             .unwrap_or_default();
+        if existed {
+            // Existing users upgrading to v1.0.0 shouldn't be forced through first-run onboarding
+            cfg.onboarding_done = true;
+        }
         cfg.autostart = is_autostart_enabled();
         cfg
     }

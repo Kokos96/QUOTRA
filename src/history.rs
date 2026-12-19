@@ -81,6 +81,30 @@ impl UsageHistory {
         self.save();
     }
 
+    pub fn export_csv(&self) -> Option<std::path::PathBuf> {
+        let dir = directories::UserDirs::new()
+            .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
+            .or_else(AppConfig::data_dir)?;
+        let path = dir.join("quotra-history.csv");
+        let mut out = String::from("recorded_at,provider_id,window_id,remaining_percent,reset_at\n");
+        for s in &self.samples {
+            let rst = s
+                .reset_at
+                .map(|r| r.to_rfc3339())
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{},{},{},{:.2},{}\n",
+                s.recorded_at.to_rfc3339(),
+                s.provider_id,
+                s.window_id,
+                s.remaining_percent,
+                rst
+            ));
+        }
+        std::fs::write(&path, out).ok()?;
+        Some(path)
+    }
+
     pub fn recent_for_window(
         &self,
         provider_id: &str,

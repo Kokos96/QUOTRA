@@ -70,14 +70,14 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub fn open_releases_page() {
+pub fn open_url(url_str: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-    let url: Vec<u16> = RELEASES_URL.encode_utf16().chain(std::iter::once(0)).collect();
+    let url: Vec<u16> = url_str.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let _ = ShellExecuteW(
             HWND::default(),
@@ -88,4 +88,9 @@ pub fn open_releases_page() {
             SW_SHOWNORMAL,
         );
     }
+}
+
+#[cfg(windows)]
+pub fn open_releases_page() {
+    open_url(RELEASES_URL);
 }
