@@ -1062,5 +1062,42 @@ mod qa_render_tests {
                 .save_png(out_dir.join("provider_icons_qa.png"))
                 .expect("save icons sheet");
         }
+
+        // Render all 8 style-specific UI icon sets (Pin, Refresh, Settings, Back)
+        {
+            use crate::ui::render::{fill_rounded_rect, IconStyle, VectorIcon};
+            let styles = [
+                ("Fluent", IconStyle::Fluent),
+                ("Signature", IconStyle::Signature),
+                ("Graphite", IconStyle::Graphite),
+                ("Pro", IconStyle::Pro),
+                ("Orbit", IconStyle::Orbit),
+                ("Dot", IconStyle::Dot),
+                ("Terminal", IconStyle::Terminal),
+                ("Pure", IconStyle::Pure),
+            ];
+            let mut sheet = tiny_skia::Pixmap::new(340, 320).unwrap();
+            let pal = ThemePalette::dark();
+            fill_rounded_rect(&mut sheet, 0.0, 0.0, 340.0, 320.0, 12.0, pal.bg);
+            for (row, (name, st)) in styles.iter().enumerate() {
+                let cy = 24.0 + row as f32 * 38.0;
+                renderer.draw_text(&mut sheet, name, 16.0, cy - 8.0, 14.0, pal.text_secondary, true);
+                for (col, ic) in [
+                    VectorIcon::Pin,
+                    VectorIcon::Refresh,
+                    VectorIcon::Settings,
+                    VectorIcon::Back,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let cx = 140.0 + col as f32 * 48.0;
+                    renderer.draw_ui_icon(&mut sheet, *ic, *st, cx, cy, 22.0, pal.text_primary, 0.0, false);
+                }
+            }
+            sheet
+                .save_png(out_dir.join("icon_sets_qa.png"))
+                .expect("save icon sets sheet");
+        }
     }
 }

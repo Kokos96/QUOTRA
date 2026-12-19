@@ -40,19 +40,27 @@ pub enum VectorIcon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconStyle {
     Fluent,
-    Precision,
-    Dotted,
-    Technical,
+    Signature,
+    Graphite,
+    Pro,
+    Orbit,
+    Dot,
+    Terminal,
+    Pure,
 }
 
 impl IconStyle {
     pub fn from_preset(preset: crate::ui::theme::StylePreset) -> Self {
         use crate::ui::theme::StylePreset;
         match preset {
-            StylePreset::Fluent | StylePreset::Orbit | StylePreset::Pure => Self::Fluent,
-            StylePreset::Signature | StylePreset::Graphite | StylePreset::Pro => Self::Precision,
-            StylePreset::Dot => Self::Dotted,
-            StylePreset::Terminal => Self::Technical,
+            StylePreset::Fluent => Self::Fluent,
+            StylePreset::Signature => Self::Signature,
+            StylePreset::Graphite => Self::Graphite,
+            StylePreset::Pro => Self::Pro,
+            StylePreset::Orbit => Self::Orbit,
+            StylePreset::Dot => Self::Dot,
+            StylePreset::Terminal => Self::Terminal,
+            StylePreset::Pure => Self::Pure,
         }
     }
 }
@@ -108,6 +116,7 @@ impl DecodedImage {
 pub struct Renderer {
     pub font_regular: Option<FontArc>,
     pub font_semibold: Option<FontArc>,
+    pub font_fluent_icons: Option<FontArc>,
     logo_white: DecodedImage,
     logo_dark: DecodedImage,
     icon_codex: DecodedImage,
@@ -133,15 +142,106 @@ impl Renderer {
         ])
         .or_else(|| regular.clone());
 
+        let fluent_icons = load_system_font(&[
+            "C:\\Windows\\Fonts\\SegoeIcons.ttf",
+            "C:\\Windows\\Fonts\\segmdl2.ttf",
+            "/mnt/c/Windows/Fonts/SegoeIcons.ttf",
+            "/mnt/c/Windows/Fonts/segmdl2.ttf",
+        ]);
+
         Self {
             font_regular: regular,
             font_semibold: semibold,
+            font_fluent_icons: fluent_icons,
             logo_white: DecodedImage::from_png(LOGO_WHITE_PNG),
             logo_dark: DecodedImage::from_png(LOGO_DARK_PNG),
             icon_codex: DecodedImage::from_png(ICON_CODEX_PNG),
             icon_antigravity: DecodedImage::from_png(ICON_ANTIGRAVITY_PNG),
             icon_claude: DecodedImage::from_png(ICON_CLAUDE_PNG),
         }
+    }
+
+    pub fn draw_fluent_glyph(
+        &self,
+        pixmap: &mut Pixmap,
+        ch: char,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        color: Color,
+    ) -> bool {
+        let Some(font) = self.font_fluent_icons.as_ref() else {
+            return false;
+        };
+        let scale = PxScale::from(size);
+        let scaled = font.as_scaled(scale);
+        let id = scaled.glyph_id(ch);
+        let glyph = id.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
+        let Some(outlined) = font.outline_glyph(glyph) else {
+            return false;
+        };
+        let bounds = outlined.px_bounds();
+        let ox = cx - (bounds.min.x + bounds.max.x) * 0.5;
+        let oy = cy - (bounds.min.y + bounds.max.y) * 0.5;
+
+        let pw = pixmap.width() as i32;
+        let ph = pixmap.height() as i32;
+        let data = pixmap.data_mut();
+        let cr = color.red() * 255.0;
+        let cg = color.green() * 255.0;
+        let cb = color.blue() * 255.0;
+        let ca = color.alpha();
+
+        outlined.draw(|gx, gy, v| {
+            let cov = (v * ca).clamp(0.0, 1.0);
+            if cov <= 0.004 {
+                return;
+            }
+            let px = (ox + bounds.min.x).round() as i32 + gx as i32;
+            let py = (oy + bounds.min.y).round() as i32 + gy as i32;
+            if px < 0 || py < 0 || px >= pw || py >= ph {
+                return;
+            }
+            let idx = ((py * pw + px) * 4) as usize;
+            let inv = 1.0 - cov;
+            data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+            data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+            data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+            data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
+        });
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_ui_icon(
+        &self,
+        pixmap: &mut Pixmap,
+        icon: VectorIcon,
+        style: IconStyle,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        color: Color,
+        rotation: f32,
+        active: bool,
+    ) {
+        // For Fluent (default), use native Windows 11 Segoe Fluent Icons font when not rotating!
+        if style == IconStyle::Fluent && rotation.abs() < 0.001 {
+            let ch = match icon {
+                VectorIcon::Pin => if active { '\u{E840}' } else { '\u{E718}' },
+                VectorIcon::Refresh => '\u{E72C}',
+                VectorIcon::Settings => '\u{E713}',
+                VectorIcon::Back => '\u{E72B}',
+                VectorIcon::ChevronRight => '\u{E76C}',
+                VectorIcon::Minus => '\u{E738}',
+                VectorIcon::Plus => '\u{E710}',
+                VectorIcon::Warning => '\u{E7BA}',
+            };
+            if self.draw_fluent_glyph(pixmap, ch, cx, cy, size * 0.98, color) {
+                return;
+            }
+        }
+        draw_vector_icon_styled(pixmap, icon, style, cx, cy, size, color, rotation);
     }
 
     pub fn measure_text(&self, text: &str, size: f32, semibold: bool) -> f32 {
@@ -487,7 +587,7 @@ pub fn draw_vector_icon(
     draw_vector_icon_styled(pixmap, icon, IconStyle::Fluent, cx, cy, size, color, 0.0);
 }
 
-/// Draws crisp style-adapted vector UI icons with optional rotation (for animated Refresh).
+/// Draws crisp style-adapted 24x24 designer vector UI icons for every StylePreset.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_vector_icon_styled(
     pixmap: &mut Pixmap,
@@ -502,13 +602,15 @@ pub fn draw_vector_icon_styled(
     let mut paint = Paint::default();
     paint.set_color(color);
     paint.anti_alias = true;
+
     let sw = match style {
-        IconStyle::Precision => (size * 0.10).max(1.2),
-        IconStyle::Technical => (size * 0.115).max(1.3),
-        _ => (size * 0.12).max(1.35),
+        IconStyle::Pure => (size * 0.085).max(1.0),
+        IconStyle::Signature | IconStyle::Graphite => (size * 0.105).max(1.2),
+        IconStyle::Terminal => (size * 0.115).max(1.3),
+        _ => (size * 0.115).max(1.25),
     };
     let (cap, join) = match style {
-        IconStyle::Technical => (LineCap::Square, LineJoin::Miter),
+        IconStyle::Terminal => (LineCap::Square, LineJoin::Miter),
         _ => (LineCap::Round, LineJoin::Round),
     };
     let stroke = Stroke {
@@ -518,7 +620,10 @@ pub fn draw_vector_icon_styled(
         ..Stroke::default()
     };
 
-    let rot = |dx: f32, dy: f32| -> (f32, f32) {
+    // Normalized 24x24 icon coordinate space centered at (12, 12)
+    let pt = |ux: f32, uy: f32| -> (f32, f32) {
+        let dx = (ux - 12.0) * (size / 24.0);
+        let dy = (uy - 12.0) * (size / 24.0);
         if rotation.abs() < 0.001 {
             (cx + dx, cy + dy)
         } else {
@@ -527,190 +632,199 @@ pub fn draw_vector_icon_styled(
         }
     };
 
+    let stroke_poly = |pm: &mut Pixmap, pts: &[(f32, f32)], close: bool| {
+        if pts.is_empty() {
+            return;
+        }
+        let mut pb = PathBuilder::new();
+        let (x0, y0) = pt(pts[0].0, pts[0].1);
+        pb.move_to(x0, y0);
+        for &(x, y) in &pts[1..] {
+            let (px, py) = pt(x, y);
+            pb.line_to(px, py);
+        }
+        if close {
+            pb.close();
+        }
+        if let Some(p) = pb.finish() {
+            pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+        }
+    };
+
+    let stroke_arc = |pm: &mut Pixmap, r_u: f32, a0: f32, a1: f32, steps: usize| {
+        let mut pb = PathBuilder::new();
+        for i in 0..=steps {
+            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+            let (px, py) = pt(12.0 + r_u * a.cos(), 12.0 + r_u * a.sin());
+            if i == 0 {
+                pb.move_to(px, py);
+            } else {
+                pb.line_to(px, py);
+            }
+        }
+        if let Some(p) = pb.finish() {
+            pm.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+        }
+    };
+
     match icon {
-        VectorIcon::Refresh => {
-            let r = size * 0.35;
-            match style {
-                IconStyle::Precision => {
-                    // Sleek dual-arc sync arrows
-                    for offset in [0.0_f32, PI] {
-                        let mut pb = PathBuilder::new();
-                        let start = -0.25 * PI + offset;
-                        let end = 0.55 * PI + offset;
-                        for i in 0..=14 {
-                            let a = start + (end - start) * (i as f32 / 14.0);
-                            let (px, py) = rot(r * a.cos(), r * a.sin());
-                            if i == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
-                        }
-                        if let Some(p) = pb.finish() {
-                            pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-                        }
-                        let (ax, ay) = rot(r * end.cos(), r * end.sin());
-                        let (bx, by) = rot(r * (end - 0.38).cos() * 1.18, r * (end - 0.38).sin() * 1.18);
-                        let (dx, dy) = rot(r * (end - 0.32).cos() * 0.72, r * (end - 0.32).sin() * 0.72);
-                        let mut apb = PathBuilder::new();
-                        apb.move_to(bx, by);
-                        apb.line_to(ax, ay);
-                        apb.line_to(dx, dy);
-                        if let Some(p) = apb.finish() {
-                            pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-                        }
-                    }
+        VectorIcon::Refresh => match style {
+            IconStyle::Signature | IconStyle::Pro => {
+                // Sleek Lucide-style dual-arc sync arrows
+                stroke_arc(pixmap, 7.5, -2.55, -0.35, 16);
+                stroke_poly(pixmap, &[(16.2, 6.2), (19.1, 9.3), (15.4, 9.8)], false);
+                stroke_arc(pixmap, 7.5, 0.60, 2.80, 16);
+                stroke_poly(pixmap, &[(7.8, 17.8), (4.9, 14.7), (8.6, 14.2)], false);
+            }
+            IconStyle::Orbit => {
+                // Orbital ring with orbiting satellite dot
+                stroke_arc(pixmap, 7.5, 0.0, std::f32::consts::TAU, 28);
+                let (sx, sy) = pt(12.0 + 7.5 * (rotation - 0.8).cos(), 12.0 + 7.5 * (rotation - 0.8).sin());
+                fill_circle(pixmap, sx, sy, sw * 1.45, color);
+                fill_circle(pixmap, cx, cy, sw * 0.9, color);
+            }
+            IconStyle::Dot => {
+                // 8-dot circular pulse ring
+                for i in 0..8 {
+                    let a = (i as f32) * (PI / 4.0) + rotation;
+                    let (dx, dy) = (cx + size * 0.33 * a.cos(), cy + size * 0.33 * a.sin());
+                    let r = if i == 0 { sw * 1.25 } else { sw * 0.72 };
+                    fill_circle(pixmap, dx, dy, r, color);
                 }
-                IconStyle::Dotted => {
-                    for i in 0..8 {
-                        let a = (i as f32) * (PI / 4.0) + rotation;
-                        let rad = if i == 0 { sw * 1.15 } else { sw * 0.75 };
-                        fill_circle(pixmap, cx + r * a.cos(), cy + r * a.sin(), rad, color);
-                    }
-                }
-                _ => {
-                    // Crisp 275° circular arc + clean arrowhead
-                    let mut pb = PathBuilder::new();
-                    let start = -0.35 * PI;
-                    let end = 1.20 * PI;
-                    for i in 0..=22 {
-                        let a = start + (end - start) * (i as f32 / 22.0);
-                        let (px, py) = rot(r * a.cos(), r * a.sin());
-                        if i == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
-                    }
-                    if let Some(p) = pb.finish() {
-                        pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-                    }
-                    let (ax, ay) = rot(r * start.cos(), r * start.sin());
-                    let (b1x, b1y) = rot(r * start.cos() - size * 0.17, r * start.sin() + size * 0.02);
-                    let (b2x, b2y) = rot(r * start.cos() - size * 0.02, r * start.sin() - size * 0.16);
-                    let mut apb = PathBuilder::new();
-                    apb.move_to(b1x, b1y);
-                    apb.line_to(ax, ay);
-                    apb.line_to(b2x, b2y);
-                    if let Some(p) = apb.finish() {
-                        pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
+            }
+            IconStyle::Terminal => {
+                // Sharp angular box-loop refresh
+                stroke_poly(pixmap, &[(18.5, 9.0), (18.5, 5.5), (5.5, 5.5), (5.5, 12.0)], false);
+                stroke_poly(pixmap, &[(16.2, 7.2), (18.5, 9.5), (20.8, 7.2)], false);
+                stroke_poly(pixmap, &[(5.5, 15.0), (5.5, 18.5), (18.5, 18.5), (18.5, 12.0)], false);
+                stroke_poly(pixmap, &[(3.2, 16.8), (5.5, 14.5), (7.8, 16.8)], false);
+            }
+            _ => {
+                // Clean Lucide RotateCw (Fluent fallback, Graphite, Pure)
+                stroke_arc(pixmap, 7.5, -0.55, 4.45, 24);
+                stroke_poly(pixmap, &[(19.5, 4.5), (19.5, 9.2), (14.8, 9.2)], false);
+            }
+        },
+        VectorIcon::Settings => match style {
+            IconStyle::Signature | IconStyle::Pure => {
+                // Minimalist 2-line / 3-line Lucide sliders
+                let ys = if style == IconStyle::Pure { &[8.5, 15.5][..] } else { &[6.5, 12.0, 17.5][..] };
+                let ks = if style == IconStyle::Pure { &[15.5, 8.5][..] } else { &[15.5, 8.5, 14.0][..] };
+                for (&y, &k) in ys.iter().zip(ks.iter()) {
+                    stroke_poly(pixmap, &[(4.5, y), (k - 2.2, y)], false);
+                    stroke_poly(pixmap, &[(k + 2.2, y), (19.5, y)], false);
+                    let (kx, ky) = pt(k, y);
+                    if let Some(c) = PathBuilder::from_circle(kx, ky, size * (2.0 / 24.0)) {
+                        pixmap.stroke_path(&c, &paint, &stroke, Transform::identity(), None);
                     }
                 }
             }
-        }
-        VectorIcon::Settings => {
-            match style {
-                IconStyle::Precision => {
-                    // Modern Linear/Raycast horizontal equalizer sliders
-                    let ys = [-0.26, 0.0, 0.26];
-                    let knobs = [0.16, -0.18, 0.10];
-                    for (yo, ko) in ys.iter().zip(knobs.iter()) {
-                        let y = cy + size * yo;
-                        stroke_line(pixmap, cx - size * 0.36, y, cx + size * 0.36, y, sw, color);
-                        fill_circle(pixmap, cx + size * ko, y, size * 0.105, color);
-                    }
+            IconStyle::Graphite | IconStyle::Terminal => {
+                // Crisp architectural hexagon nut with center hole
+                let mut hex = [(0.0_f32, 0.0_f32); 6];
+                for i in 0..6 {
+                    let a = (i as f32) * (PI / 3.0) - PI / 6.0;
+                    hex[i] = (12.0 + 8.0 * a.cos(), 12.0 + 8.0 * a.sin());
                 }
-                IconStyle::Dotted => {
-                    // Nothing OS 3x3 micro-dot matrix
-                    for r in -1..=1 {
-                        for c in -1..=1 {
-                            let rad = if r == 0 && c == 0 { sw * 0.55 } else { sw * 0.85 };
-                            fill_circle(
-                                pixmap,
-                                cx + c as f32 * size * 0.26,
-                                cy + r as f32 * size * 0.26,
-                                rad,
-                                color,
-                            );
-                        }
-                    }
+                stroke_poly(pixmap, &hex, true);
+                if let Some(c) = PathBuilder::from_circle(cx, cy, size * (2.7 / 24.0)) {
+                    pixmap.stroke_path(&c, &paint, &stroke, Transform::identity(), None);
                 }
-                _ => {
-                    // Clean Fluent / Technical 6-tooth sculpted gear
-                    if let Some(inner) = PathBuilder::from_circle(cx, cy, size * 0.145) {
-                        pixmap.stroke_path(&inner, &paint, &stroke, Transform::identity(), None);
-                    }
-                    if let Some(outer) = PathBuilder::from_circle(cx, cy, size * 0.30) {
-                        pixmap.stroke_path(&outer, &paint, &stroke, Transform::identity(), None);
-                    }
-                    let teeth = if style == IconStyle::Technical { 4 } else { 6 };
-                    let r0 = size * 0.30;
-                    let r1 = size * 0.42;
-                    for i in 0..teeth {
-                        let ang = (i as f32) * (2.0 * PI / teeth as f32);
-                        stroke_line(
+            }
+            IconStyle::Pro => {
+                // Vertical 3-band telemetry equalizer
+                for &(x, k) in &[(6.5, 9.0), (12.0, 15.0), (17.5, 10.5)] {
+                    stroke_poly(pixmap, &[(x, 4.5), (x, k - 2.2)], false);
+                    stroke_poly(pixmap, &[(x, k + 2.2), (x, 19.5)], false);
+                    let (kx, ky) = pt(x, k);
+                    fill_circle(pixmap, kx, ky, size * (1.8 / 24.0), color);
+                }
+            }
+            IconStyle::Orbit => {
+                // Concentric orbital rings
+                stroke_arc(pixmap, 8.0, 0.0, std::f32::consts::TAU, 28);
+                stroke_arc(pixmap, 4.2, 0.0, std::f32::consts::TAU, 20);
+                fill_circle(pixmap, cx, cy, sw * 0.9, color);
+            }
+            IconStyle::Dot => {
+                // Nothing OS 3x3 precision dot matrix
+                for r in -1..=1 {
+                    for c in -1..=1 {
+                        let rad = if r == 0 && c == 0 { sw * 0.55 } else { sw * 0.85 };
+                        fill_circle(
                             pixmap,
-                            cx + r0 * ang.cos(),
-                            cy + r0 * ang.sin(),
-                            cx + r1 * ang.cos(),
-                            cy + r1 * ang.sin(),
-                            sw * 1.25,
+                            cx + c as f32 * size * 0.25,
+                            cy + r as f32 * size * 0.25,
+                            rad,
                             color,
                         );
                     }
                 }
             }
-        }
-        VectorIcon::Pin => {
-            match style {
-                IconStyle::Dotted => {
-                    // Dotted vertical pin
-                    fill_circle(pixmap, cx, cy - size * 0.24, size * 0.14, color);
-                    fill_circle(pixmap, cx, cy + size * 0.04, size * 0.08, color);
-                    fill_circle(pixmap, cx, cy + size * 0.26, size * 0.06, color);
-                }
-                _ => {
-                    // Sleek 45-degree tilted modern Fluent/Linear pushpin
-                    let mut pb = PathBuilder::new();
-                    // Head bar
-                    pb.move_to(cx - size * 0.04, cy - size * 0.36);
-                    pb.line_to(cx + size * 0.36, cy + size * 0.04);
-                    // Body shoulders
-                    pb.move_to(cx + size * 0.04, cy - size * 0.28);
-                    pb.line_to(cx - size * 0.16, cy - size * 0.04);
-                    pb.line_to(cx + size * 0.04, cy + size * 0.16);
-                    pb.line_to(cx + size * 0.28, cy - size * 0.04);
-                    // Base bar + needle
-                    pb.move_to(cx - size * 0.24, cy - size * 0.10);
-                    pb.line_to(cx + size * 0.10, cy + size * 0.24);
-                    pb.move_to(cx - size * 0.07, cy + size * 0.07);
-                    pb.line_to(cx - size * 0.34, cy + size * 0.34);
-                    if let Some(p) = pb.finish() {
-                        pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-                    }
+            IconStyle::Fluent => {
+                // Clean 8-tooth Fluent fallback gear
+                stroke_arc(pixmap, 3.0, 0.0, std::f32::consts::TAU, 18);
+                stroke_arc(pixmap, 6.6, 0.0, std::f32::consts::TAU, 24);
+                for i in 0..8 {
+                    let a = (i as f32) * (PI / 4.0);
+                    stroke_poly(
+                        pixmap,
+                        &[
+                            (12.0 + 6.6 * a.cos(), 12.0 + 6.6 * a.sin()),
+                            (12.0 + 9.0 * a.cos(), 12.0 + 9.0 * a.sin()),
+                        ],
+                        false,
+                    );
                 }
             }
-        }
+        },
+        VectorIcon::Pin => match style {
+            IconStyle::Signature | IconStyle::Pure => {
+                // Sleek Lucide Bookmark-Pin
+                stroke_poly(pixmap, &[(7.0, 4.5), (17.0, 4.5), (17.0, 19.5), (12.0, 15.8), (7.0, 19.5)], true);
+            }
+            IconStyle::Graphite | IconStyle::Orbit => {
+                // Minimalist target-lock pin (circle + center dot)
+                stroke_arc(pixmap, 7.2, 0.0, std::f32::consts::TAU, 24);
+                fill_circle(pixmap, cx, cy, size * (2.4 / 24.0), color);
+            }
+            IconStyle::Dot => {
+                // Precision vertical dot-pin
+                fill_circle(pixmap, cx, cy - size * 0.22, size * 0.14, color);
+                fill_circle(pixmap, cx, cy + size * 0.04, size * 0.08, color);
+                fill_circle(pixmap, cx, cy + size * 0.26, size * 0.06, color);
+            }
+            IconStyle::Terminal => {
+                // Sharp geometric diamond lock
+                stroke_poly(pixmap, &[(12.0, 4.2), (19.2, 12.0), (12.0, 19.8), (4.8, 12.0)], true);
+                fill_circle(pixmap, cx, cy, size * (1.7 / 24.0), color);
+            }
+            IconStyle::Pro | IconStyle::Fluent => {
+                // Clean Lucide upright pushpin
+                stroke_poly(pixmap, &[(8.5, 4.5), (15.5, 4.5)], false);
+                stroke_poly(pixmap, &[(9.5, 4.5), (9.5, 10.0), (6.5, 13.5), (17.5, 13.5), (14.5, 10.0), (14.5, 4.5)], false);
+                stroke_poly(pixmap, &[(12.0, 13.5), (12.0, 20.0)], false);
+            }
+        },
         VectorIcon::Back => {
-            let mut pb = PathBuilder::new();
-            pb.move_to(cx + size * 0.28, cy);
-            pb.line_to(cx - size * 0.26, cy);
-            pb.move_to(cx - size * 0.02, cy - size * 0.24);
-            pb.line_to(cx - size * 0.26, cy);
-            pb.line_to(cx - size * 0.02, cy + size * 0.24);
-            if let Some(p) = pb.finish() {
-                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-            }
+            stroke_poly(pixmap, &[(19.0, 12.0), (5.5, 12.0)], false);
+            stroke_poly(pixmap, &[(11.5, 6.2), (5.5, 12.0), (11.5, 17.8)], false);
         }
         VectorIcon::ChevronRight => {
-            let mut pb = PathBuilder::new();
-            pb.move_to(cx - size * 0.14, cy - size * 0.26);
-            pb.line_to(cx + size * 0.16, cy);
-            pb.line_to(cx - size * 0.14, cy + size * 0.26);
-            if let Some(p) = pb.finish() {
-                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-            }
+            stroke_poly(pixmap, &[(9.2, 6.5), (15.0, 12.0), (9.2, 17.5)], false);
         }
         VectorIcon::Minus => {
-            stroke_line(pixmap, cx - size * 0.26, cy, cx + size * 0.26, cy, sw, color);
+            stroke_poly(pixmap, &[(5.5, 12.0), (18.5, 12.0)], false);
         }
         VectorIcon::Plus => {
-            stroke_line(pixmap, cx - size * 0.26, cy, cx + size * 0.26, cy, sw, color);
-            stroke_line(pixmap, cx, cy - size * 0.26, cx, cy + size * 0.26, sw, color);
+            stroke_poly(pixmap, &[(5.5, 12.0), (18.5, 12.0)], false);
+            stroke_poly(pixmap, &[(12.0, 5.5), (12.0, 18.5)], false);
         }
         VectorIcon::Warning => {
-            let mut pb = PathBuilder::new();
-            pb.move_to(cx, cy - size * 0.36);
-            pb.line_to(cx + size * 0.36, cy + size * 0.30);
-            pb.line_to(cx - size * 0.36, cy + size * 0.30);
-            pb.close();
-            if let Some(p) = pb.finish() {
-                pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), None);
-            }
-            stroke_line(pixmap, cx, cy - size * 0.12, cx, cy + size * 0.08, sw, color);
-            fill_circle(pixmap, cx, cy + size * 0.20, sw * 0.65, color);
+            stroke_poly(pixmap, &[(12.0, 4.0), (20.2, 18.8), (3.8, 18.8)], true);
+            stroke_poly(pixmap, &[(12.0, 9.5), (12.0, 13.8)], false);
+            let (dx, dy) = pt(12.0, 16.4);
+            fill_circle(pixmap, dx, dy, sw * 0.72, color);
         }
     }
 }

@@ -325,6 +325,7 @@ fn render_header(
             };
             draw_vec_button_styled(
                 pixmap,
+                renderer,
                 back_rect,
                 VectorIcon::Back,
                 icon_style,
@@ -362,6 +363,7 @@ fn render_header(
             };
             draw_vec_button_styled(
                 pixmap,
+                renderer,
                 back_rect,
                 VectorIcon::Back,
                 icon_style,
@@ -409,6 +411,7 @@ fn render_header(
 
     draw_vec_button_styled(
         pixmap,
+        renderer,
         pin_rect,
         VectorIcon::Pin,
         icon_style,
@@ -420,6 +423,7 @@ fn render_header(
     );
     draw_vec_button_styled(
         pixmap,
+        renderer,
         refresh_rect,
         VectorIcon::Refresh,
         icon_style,
@@ -431,6 +435,7 @@ fn render_header(
     );
     draw_vec_button_styled(
         pixmap,
+        renderer,
         settings_rect,
         VectorIcon::Settings,
         icon_style,
@@ -1107,6 +1112,7 @@ fn render_settings(
     };
     draw_vec_button(
         pixmap,
+        renderer,
         minus_r,
         VectorIcon::Minus,
         palette,
@@ -1116,6 +1122,7 @@ fn render_settings(
     );
     draw_vec_button(
         pixmap,
+        renderer,
         plus_r,
         VectorIcon::Plus,
         palette,
@@ -1261,8 +1268,10 @@ fn render_settings(
     layout.buttons.push((quit_rect, FlyoutAction::Quit));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_vec_button(
     pixmap: &mut Pixmap,
+    renderer: &Renderer,
     rect: RectF,
     icon: VectorIcon,
     palette: &ThemePalette,
@@ -1270,12 +1279,24 @@ fn draw_vec_button(
     hovered: bool,
     active: bool,
 ) {
-    draw_vec_button_styled(pixmap, rect, icon, IconStyle::Fluent, palette, s, hovered, active, 0.0);
+    draw_vec_button_styled(
+        pixmap,
+        renderer,
+        rect,
+        icon,
+        IconStyle::Fluent,
+        palette,
+        s,
+        hovered,
+        active,
+        0.0,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_vec_button_styled(
     pixmap: &mut Pixmap,
+    renderer: &Renderer,
     rect: RectF,
     icon: VectorIcon,
     style: IconStyle,
@@ -1302,15 +1323,16 @@ fn draw_vec_button_styled(
     } else {
         palette.text_secondary
     };
-    draw_vector_icon_styled(
+    renderer.draw_ui_icon(
         pixmap,
         icon,
         style,
         rect.x + rect.w * 0.5,
         rect.y + rect.h * 0.5,
-        14.5 * s,
+        15.0 * s,
         icon_col,
         rotation,
+        active,
     );
 }
 
