@@ -1074,6 +1074,9 @@ mod qa_render_tests {
             ("overview_swiss_dark.png", crate::ui::theme::StylePreset::Swiss, crate::ui::theme::ThemeMode::Dark),
             ("overview_bento_dark.png", crate::ui::theme::StylePreset::Bento, crate::ui::theme::ThemeMode::Dark),
             ("overview_dot_dark.png", crate::ui::theme::StylePreset::Dot, crate::ui::theme::ThemeMode::Dark),
+            ("overview_paper_dark.png", crate::ui::theme::StylePreset::Paper, crate::ui::theme::ThemeMode::Dark),
+            ("overview_capsule_dark.png", crate::ui::theme::StylePreset::Capsule, crate::ui::theme::ThemeMode::Dark),
+            ("overview_hud_dark.png", crate::ui::theme::StylePreset::Hud, crate::ui::theme::ThemeMode::Dark),
         ] {
             let mut c = cfg.clone();
             c.style_preset = preset;
@@ -1097,17 +1100,24 @@ mod qa_render_tests {
                 .expect("save picker hover png");
         }
 
-        // Render all 3 taskbar modes on dark taskbar
-        for (name, mode) in [
-            ("taskbar_minimal.png", DisplayMode::Minimal),
-            ("taskbar_compact.png", DisplayMode::Compact),
-            ("taskbar_detailed.png", DisplayMode::Detailed),
+        // Render all 3 taskbar modes on dark taskbar + style-specific taskbar pills
+        for (name, mode, preset) in [
+            ("taskbar_minimal.png", DisplayMode::Minimal, crate::ui::theme::StylePreset::Fluent),
+            ("taskbar_compact.png", DisplayMode::Compact, crate::ui::theme::StylePreset::Fluent),
+            ("taskbar_detailed.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Fluent),
+            ("taskbar_terminal.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Terminal),
+            ("taskbar_orbit.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Orbit),
+            ("taskbar_signal.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Signal),
+            ("taskbar_dot.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Dot),
+            ("taskbar_paper.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Paper),
+            ("taskbar_capsule.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Capsule),
         ] {
-            let w_dip = measure_pill_width_dip(&renderer, &quotas_crit, mode);
+            let w_dip = measure_pill_width_dip(&renderer, &quotas_dual, mode, preset);
             let pm = render_taskbar_pixmap(
                 &renderer,
-                &quotas_crit,
+                &quotas_dual,
                 mode,
+                preset,
                 false,
                 PillInteraction::Hovered,
                 (w_dip * 1.5).round() as u32,
