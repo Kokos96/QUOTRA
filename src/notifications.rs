@@ -54,7 +54,14 @@ impl NotificationEngine {
     pub fn evaluate(&mut self, quotas: &[QuotaInfo], enabled: bool, lang: Lang) -> Vec<PendingToast> {
         let mut toasts = Vec::new();
         for q in quotas {
-            let Some(w) = q.windows.first() else { continue };
+            // Never trigger alerts on Stale, Offline, Unknown, or missing 5h quota data
+            if !q.status.has_fresh_data() {
+                continue;
+            }
+            let Some(w) = q.primary_5h_window() else { continue };
+            if !w.remaining_percent.is_finite() {
+                continue;
+            }
             let cur = NotifTier::from_pct(w.remaining_percent);
             let prev = self.last_tier.get(&q.id).copied();
             self.last_tier.insert(q.id.clone(), cur);

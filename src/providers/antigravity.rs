@@ -129,7 +129,9 @@ pub fn parse_agy_usage(output: &str) -> Result<QuotaInfo> {
         let Ok(remaining) = pct_raw.parse::<f32>() else {
             continue;
         };
-        let remaining = remaining.clamp(0.0, 100.0);
+        if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
+            continue;
+        }
 
         let reset_at = cols
             .get(3)
@@ -388,6 +390,7 @@ fn read_pipe_all(handle_raw: isize) -> String {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Storage::FileSystem::ReadFile;
 
+    const MAX_STDOUT_BYTES: usize = 512 * 1024;
     let h = HANDLE(handle_raw as *mut c_void);
     let mut acc = Vec::new();
     let mut buf = [0u8; 4096];
@@ -397,7 +400,10 @@ fn read_pipe_all(handle_raw: isize) -> String {
             if ReadFile(h, Some(&mut buf), Some(&mut read), None).is_err() || read == 0 {
                 break;
             }
-            acc.extend_from_slice(&buf[..read as usize]);
+            if acc.len() < MAX_STDOUT_BYTES {
+                let take = (read as usize).min(MAX_STDOUT_BYTES - acc.len());
+                acc.extend_from_slice(&buf[..take]);
+            }
         }
         let _ = CloseHandle(h);
     }
@@ -465,12 +471,13 @@ impl QuotaProvider for AntigravityProvider {
                             status_note: Some("Запустіть `agy` у терміналі для входу".to_string()),
                         });
                     }
+                    let safe_err = crate::privacy::sanitize_sensitive(first_line);
                     Err(anyhow!(
                         "{}",
-                        if first_line.is_empty() {
-                            "agy повернув помилку"
+                        if safe_err.is_empty() {
+                            "agy повернув помилку".to_string()
                         } else {
-                            first_line
+                            safe_err
                         }
                     ))
                 }
@@ -511,5 +518,27 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
         assert!(info.windows[0].reset_at.is_some());
         assert_eq!(info.windows[1].label, "Gemini · Тиждень");
         assert_eq!(info.windows[1].remaining_percent, 48.0);
+    }
+
+    #[test]
+    fn test_parse_agy_usage_ansi_and_spaces_conpty() {
+        let sample = "\x1b[32mGemini Models  Five Hour Limit Remaining  74%  2026-12-21T20:00:00Z\x1b[0m\r\n";
+        let info = parse_agy_usage(sample).unwrap();
+        assert_eq!(info.status, AvailabilityStatus::Connected);
+        assert_eq!(info.windows.len(), 1);
+        assert_eq!(info.windows[0].remaining_percent, 74.0);
+        assert!(info.primary_5h_window().is_some());
+    }
+
+    #[test]
+    fn test_parse_agy_usage_empty_invalid_and_partial() {
+        assert!(parse_agy_usage("").is_err());
+        assert!(parse_agy_usage("unexpected error output\nno tabs here").is_err());
+
+        let partial = "Gemini Models\tFive Hour Limit Remaining\t150%\t2026-12-21T20:00:00Z\nGemini Models\tWeekly Limit Remaining\t40%\t2026-12-25T20:00:00Z\n";
+        let info = parse_agy_usage(partial).unwrap();
+        assert_eq!(info.windows.len(), 1);
+        assert_eq!(info.windows[0].id, "gemini_weekly");
+        assert!(info.primary_5h_window().is_none()); // Weekly is NOT substituted for missing 5h
     }
 }

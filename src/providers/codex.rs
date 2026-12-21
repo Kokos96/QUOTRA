@@ -70,13 +70,17 @@ struct RateWindow {
     reset_after_seconds: Option<i64>,
 }
 
-fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> QuotaWindow {
-    let used = w.used_percent.unwrap_or(0.0).clamp(0.0, 100.0);
+fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> Option<QuotaWindow> {
+    // Unknown/missing/out-of-range used_percent MUST NOT silently become 0% or 100%!
+    let used = w.used_percent?;
+    if !used.is_finite() || !(0.0..=100.0).contains(&used) {
+        return None;
+    }
     let remaining = (100.0 - used).clamp(0.0, 100.0);
 
-    let reset_at: Option<DateTime<Utc>> = if let Some(ts) = w.reset_at {
+    let reset_at: Option<DateTime<Utc>> = if let Some(ts) = w.reset_at.filter(|&t| t > 0) {
         Utc.timestamp_opt(ts, 0).single()
-    } else if let Some(secs) = w.reset_after_seconds {
+    } else if let Some(secs) = w.reset_after_seconds.filter(|&s| s >= 0) {
         Some(Utc::now() + chrono::Duration::seconds(secs))
     } else {
         None
@@ -88,40 +92,69 @@ fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> QuotaWindow {
         _ => default_label.to_string(),
     };
 
-    QuotaWindow {
+    Some(QuotaWindow {
         id: id.to_string(),
         label,
         remaining_percent: remaining,
         used_percent: used,
         reset_at,
-    }
+    })
 }
 
 pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
-    let resp: WhamUsageResponse = serde_json::from_str(json)?;
-    let rl = resp
-        .rate_limit
-        .ok_or_else(|| anyhow!("Відсутній блок rate_limit у відповіді"))?;
+    let resp: WhamUsageResponse = serde_json::from_str(json)
+        .map_err(|e| anyhow!("Некоректний JSON від Codex API: {}", e))?;
+    let Some(rl) = resp.rate_limit else {
+        return Ok(QuotaInfo {
+            id: "codex".to_string(),
+            short_name: "CDX".to_string(),
+            provider_name: "Codex".to_string(),
+            plan: format_plan(resp.plan_type),
+            windows: Vec::new(),
+            last_updated: Utc::now(),
+            data_source: "chatgpt.com/backend-api/wham/usage".to_string(),
+            status: AvailabilityStatus::QuotaUnavailable,
+            status_note: Some("Відсутній блок rate_limit у відповіді".to_string()),
+        });
+    };
 
     let mut windows = Vec::new();
+    let mut dropped_invalid = false;
+
     if let Some(ref primary) = rl.primary_window {
-        windows.push(parse_window(primary, "primary", "Ліміт 5г"));
+        if let Some(w) = parse_window(primary, "primary", "Ліміт 5г") {
+            windows.push(w);
+        } else {
+            dropped_invalid = true;
+        }
     }
     if let Some(ref secondary) = rl.secondary_window {
-        windows.push(parse_window(secondary, "secondary", "Тижневий ліміт"));
+        if let Some(w) = parse_window(secondary, "secondary", "Тижневий ліміт") {
+            windows.push(w);
+        } else {
+            dropped_invalid = true;
+        }
     }
+
+    let plan = format_plan(resp.plan_type);
 
     if windows.is_empty() {
-        return Err(anyhow!("Порожні вікна лімітів у відповіді"));
+        return Ok(QuotaInfo {
+            id: "codex".to_string(),
+            short_name: "CDX".to_string(),
+            provider_name: "Codex".to_string(),
+            plan,
+            windows,
+            last_updated: Utc::now(),
+            data_source: "chatgpt.com/backend-api/wham/usage".to_string(),
+            status: AvailabilityStatus::QuotaUnavailable,
+            status_note: Some(if dropped_invalid {
+                "Невідомі або некоректні значення квот у відповіді".to_string()
+            } else {
+                "Порожні вікна лімітів у відповіді".to_string()
+            }),
+        });
     }
-
-    let plan = resp.plan_type.map(|p| {
-        let mut c = p.chars();
-        match c.next() {
-            None => String::new(),
-            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        }
-    });
 
     let exhausted = windows.iter().any(|w| w.remaining_percent <= 0.01);
 
@@ -138,7 +171,21 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
         } else {
             AvailabilityStatus::Connected
         },
-        status_note: None,
+        status_note: if dropped_invalid {
+            Some("Часткові дані квот".to_string())
+        } else {
+            None
+        },
+    })
+}
+
+fn format_plan(plan_type: Option<String>) -> Option<String> {
+    plan_type.map(|p| {
+        let mut c = p.chars();
+        match c.next() {
+            None => String::new(),
+            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        }
     })
 }
 
@@ -175,7 +222,7 @@ impl QuotaProvider for CodexProvider {
                         last_updated: Utc::now(),
                         data_source: self.data_source().to_string(),
                         status: AvailabilityStatus::AuthRequired,
-                        status_note: Some(e.to_string()),
+                        status_note: Some(crate::privacy::sanitize_sensitive(&e.to_string())),
                     });
                 }
             };
@@ -194,7 +241,10 @@ impl QuotaProvider for CodexProvider {
             let resp = match req.send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    return Err(anyhow!("Офлайн або таймаут мережі: {}", e));
+                    return Err(anyhow!(
+                        "Офлайн або таймаут мережі: {}",
+                        crate::privacy::sanitize_sensitive(&e.to_string())
+                    ));
                 }
             };
 
@@ -272,5 +322,67 @@ mod tests {
         let info = parse_wham_usage(sample).unwrap();
         assert_eq!(info.status, AvailabilityStatus::Exhausted);
         assert_eq!(info.windows[0].remaining_percent, 0.0);
+    }
+
+    #[test]
+    fn test_parse_wham_usage_valid_zero_usage_is_100_remaining() {
+        let sample = r#"{
+            "plan_type": "plus",
+            "rate_limit": {
+                "primary_window": { "used_percent": 0.0, "limit_window_seconds": 18000 }
+            }
+        }"#;
+        let info = parse_wham_usage(sample).unwrap();
+        assert_eq!(info.status, AvailabilityStatus::Connected);
+        assert_eq!(info.windows.len(), 1);
+        assert_eq!(info.windows[0].remaining_percent, 100.0);
+        assert!(info.windows[0].reset_at.is_none());
+    }
+
+    #[test]
+    fn test_parse_wham_usage_missing_or_null_used_percent_is_not_100() {
+        let missing = r#"{"plan_type":"plus","rate_limit":{"primary_window":{"limit_window_seconds":18000}}}"#;
+        let info_m = parse_wham_usage(missing).unwrap();
+        assert_eq!(info_m.status, AvailabilityStatus::QuotaUnavailable);
+        assert!(info_m.windows.is_empty());
+
+        let null_val = r#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":null}}}"#;
+        let info_n = parse_wham_usage(null_val).unwrap();
+        assert_eq!(info_n.status, AvailabilityStatus::QuotaUnavailable);
+        assert!(info_n.windows.is_empty());
+    }
+
+    #[test]
+    fn test_parse_wham_usage_out_of_range_rejected_and_partial_preserved() {
+        let partial = r#"{
+            "plan_type": "plus",
+            "rate_limit": {
+                "primary_window": { "used_percent": -5.0 },
+                "secondary_window": { "used_percent": 30.0, "limit_window_seconds": 604800 }
+            }
+        }"#;
+        let info = parse_wham_usage(partial).unwrap();
+        assert_eq!(info.status, AvailabilityStatus::Connected);
+        assert_eq!(info.windows.len(), 1);
+        assert_eq!(info.windows[0].id, "secondary");
+        assert!((info.windows[0].remaining_percent - 70.0).abs() < 0.01);
+        assert!(info.primary_5h_window().is_none()); // Never substitute weekly for 5h!
+        assert!(info.status_note.is_some());
+
+        let over = r#"{"rate_limit":{"primary_window":{"used_percent":140.0}}}"#;
+        let info_o = parse_wham_usage(over).unwrap();
+        assert_eq!(info_o.status, AvailabilityStatus::QuotaUnavailable);
+        assert!(info_o.windows.is_empty());
+    }
+
+    #[test]
+    fn test_parse_wham_usage_missing_rate_limit_and_malformed_json() {
+        let no_rl = r#"{"plan_type":"plus"}"#;
+        let info = parse_wham_usage(no_rl).unwrap();
+        assert_eq!(info.status, AvailabilityStatus::QuotaUnavailable);
+        assert!(info.windows.is_empty());
+
+        assert!(parse_wham_usage("{not valid json").is_err());
+        assert!(parse_wham_usage("").is_err());
     }
 }
