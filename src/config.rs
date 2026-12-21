@@ -252,12 +252,10 @@ impl AppConfig {
         };
         let path = dir.join("config.json");
         let existed = path.exists();
-        let mut cfg = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
-            .unwrap_or_default();
+        let outcome = crate::storage::load_json_with_recovery::<AppConfig>(&path);
+        let mut cfg = outcome.value;
         if existed {
-            // Existing users upgrading to v1.0.0 shouldn't be forced through first-run onboarding
+            // Existing users upgrading shouldn't be forced through first-run onboarding
             cfg.onboarding_done = true;
         }
         cfg.autostart = is_autostart_enabled();
@@ -267,9 +265,7 @@ impl AppConfig {
     pub fn save(&self) {
         if let Some(dir) = Self::data_dir() {
             let path = dir.join("config.json");
-            if let Ok(json) = serde_json::to_string_pretty(self) {
-                let _ = std::fs::write(path, json);
-            }
+            let _ = crate::storage::atomic_write_json(&path, self, true);
         }
     }
 
@@ -278,18 +274,20 @@ impl AppConfig {
             return Vec::new();
         };
         let path = dir.join("cache.json");
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<QuotaInfo>>(&s).ok())
-            .unwrap_or_default()
+        let mut cached = crate::storage::load_json_with_recovery::<Vec<QuotaInfo>>(&path).value;
+        // Cached data loaded on startup must be marked Stale until freshly confirmed
+        for q in &mut cached {
+            if q.status.has_fresh_data() {
+                q.status = crate::providers::AvailabilityStatus::Stale;
+            }
+        }
+        cached
     }
 
     pub fn save_cache(quotas: &[QuotaInfo]) {
         if let Some(dir) = Self::data_dir() {
             let path = dir.join("cache.json");
-            if let Ok(json) = serde_json::to_string(quotas) {
-                let _ = std::fs::write(path, json);
-            }
+            let _ = crate::storage::atomic_write_json(&path, &quotas, false);
         }
     }
 

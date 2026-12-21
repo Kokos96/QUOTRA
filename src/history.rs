@@ -23,18 +23,13 @@ impl UsageHistory {
             return Self::default();
         };
         let path = dir.join("history.json");
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<UsageHistory>(&s).ok())
-            .unwrap_or_default()
+        crate::storage::load_json_with_recovery::<UsageHistory>(&path).value
     }
 
     pub fn save(&self) {
         if let Some(dir) = AppConfig::data_dir() {
             let path = dir.join("history.json");
-            if let Ok(json) = serde_json::to_string(self) {
-                let _ = std::fs::write(path, json);
-            }
+            let _ = crate::storage::atomic_write_json(&path, self, false);
         }
     }
 
@@ -45,6 +40,12 @@ impl UsageHistory {
                 continue;
             }
             for w in &q.windows {
+                // Reject non-finite or out-of-range measurements so invalid data never enters history
+                if !w.remaining_percent.is_finite()
+                    || !(0.0..=100.0).contains(&w.remaining_percent)
+                {
+                    continue;
+                }
                 // Avoid duplicate consecutive samples within 2 minutes with identical values
                 let is_dup = self
                     .samples
