@@ -1019,12 +1019,18 @@ fn render_provider_detail(
     }
 
     let t = tr(config.language);
-    let primary_id = q.windows.first().map(|w| w.id.as_str()).unwrap_or("primary");
-    let primary_pct = q.windows.first().map(|w| w.remaining_percent).unwrap_or(0.0);
-    let samples = history.recent_for_window(&q.id, primary_id, hours);
+    let primary_id = q
+        .primary_5h_window()
+        .map(|w| w.id.as_str())
+        .unwrap_or("primary");
+    let samples = history.recent_for_window(q, primary_id, hours);
 
     // ETA forecast badge in top-right of history card (real history only!)
-    if let Some((rate_hr, eta_mins)) = history.estimate_exhaustion(&q.id, primary_id, primary_pct) {
+    if let Some((rate_hr, eta_mins)) = q
+        .primary_remaining()
+        .filter(|_| q.status.has_fresh_data())
+        .and_then(|pct| history.estimate_exhaustion(q, primary_id, pct))
+    {
         let eta_str = if eta_mins >= 60 {
             format!("~{:.1}%/h · ~{}h {}m", rate_hr, eta_mins / 60, eta_mins % 60)
         } else {
@@ -1370,6 +1376,7 @@ fn render_settings(
 fn make_preview_quotas(two_providers: bool) -> Vec<QuotaInfo> {
     let now = Utc::now();
     let mut v = vec![QuotaInfo {
+        account_scope: None,
         id: "codex".to_string(),
         provider_name: "Codex".to_string(),
         short_name: "CDX".to_string(),
@@ -1397,6 +1404,7 @@ fn make_preview_quotas(two_providers: bool) -> Vec<QuotaInfo> {
     }];
     if two_providers {
         v.push(QuotaInfo {
+            account_scope: None,
             id: "antigravity".to_string(),
             provider_name: "Antigravity".to_string(),
             short_name: "AGY".to_string(),

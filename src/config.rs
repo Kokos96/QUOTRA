@@ -286,6 +286,8 @@ impl AppConfig {
         let mut cached = crate::storage::load_json_with_recovery::<Vec<QuotaInfo>>(&path).value;
         // Cached data loaded on startup must be marked Stale until freshly confirmed
         for q in &mut cached {
+            q.windows
+                .retain(|w| (0.0..=100.0).contains(&w.remaining_percent));
             if q.status.has_fresh_data() {
                 q.status = crate::providers::AvailabilityStatus::Stale;
             }
@@ -293,10 +295,10 @@ impl AppConfig {
         cached
     }
 
-    pub fn save_cache(quotas: &[QuotaInfo]) {
+    pub fn save_cache(quotas: &Vec<QuotaInfo>) {
         if let Some(dir) = Self::data_dir() {
             let path = dir.join("cache.json");
-            let _ = crate::storage::atomic_write_json(&path, &quotas, false);
+            let _ = crate::storage::atomic_write_json(&path, quotas, false);
         }
     }
 
@@ -373,8 +375,7 @@ pub fn set_autostart(enable: bool) -> bool {
                 false
             }
         } else {
-            let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
-            true
+            RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr())).is_ok()
         };
 
         let _ = RegCloseKey(hkey);

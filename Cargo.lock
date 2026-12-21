@@ -819,6 +819,7 @@ dependencies = [
  "directories",
  "image",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tiny-skia",

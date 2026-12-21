@@ -46,7 +46,7 @@ pub struct PendingToast {
 
 #[derive(Default)]
 pub struct NotificationEngine {
-    last_tier: HashMap<String, NotifTier>,
+    last_tier: HashMap<String, (Option<String>, NotifTier)>,
 }
 
 impl NotificationEngine {
@@ -63,8 +63,11 @@ impl NotificationEngine {
                 continue;
             }
             let cur = NotifTier::from_pct(w.remaining_percent);
-            let prev = self.last_tier.get(&q.id).copied();
-            self.last_tier.insert(q.id.clone(), cur);
+            let prev = self
+                .last_tier
+                .insert(q.id.clone(), (q.account_scope.clone(), cur))
+                .filter(|(scope, _)| *scope == q.account_scope)
+                .map(|(_, tier)| tier);
 
             if !enabled {
                 continue;
@@ -188,6 +191,7 @@ mod tests {
 
     fn mk_q(pct: f32) -> Vec<QuotaInfo> {
         vec![QuotaInfo {
+            account_scope: None,
             id: "codex".into(),
             short_name: "CDX".into(),
             provider_name: "Codex".into(),
@@ -204,6 +208,17 @@ mod tests {
             status: AvailabilityStatus::Connected,
             status_note: None,
         }]
+    }
+
+    #[test]
+    fn switched_account_does_not_trigger_threshold() {
+        let mut engine = NotificationEngine::default();
+        let mut a = mk_q(80.0);
+        a[0].account_scope = Some("a".into());
+        let mut b = mk_q(5.0);
+        b[0].account_scope = Some("b".into());
+        assert!(engine.evaluate(&a, true, Lang::En).is_empty());
+        assert!(engine.evaluate(&b, true, Lang::En).is_empty());
     }
 
     #[test]

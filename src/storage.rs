@@ -2,7 +2,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,7 +45,11 @@ fn temp_path(path: &Path) -> PathBuf {
 /// Atomically writes serialized JSON to `path` without ever deleting the original first.
 /// Uses `sync_all()` + Windows `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`
 /// (with short retries for antivirus/file locks) or POSIX `rename` on Unix.
-pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T, pretty: bool) -> Result<()> {
+pub fn atomic_write_json<T: Serialize + DeserializeOwned>(
+    path: &Path,
+    value: &T,
+    pretty: bool,
+) -> Result<()> {
     let json = if pretty {
         serde_json::to_string_pretty(value).context("JSON serialize failed")?
     } else {
@@ -57,17 +61,22 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T, pretty: bool) -> 
             .with_context(|| format!("Failed to create directory {}", parent.display()))?;
     }
 
-    // Preserve previous valid file in a single bounded `.bak` copy before replacing.
-    // Never overwrite a valid `.bak` with an already-corrupted primary file.
-    if path.exists() && read_and_parse_bounded::<serde_json::Value>(path).is_ok() {
-        let _ = fs::copy(path, backup_path(path));
+    if json.len() as u64 > MAX_JSON_FILE_BYTES {
+        return Err(anyhow!("JSON exceeds read limit"));
     }
+    // Validate the exact bytes we rotate against the expected schema.
+    if let Ok((_, previous)) = read_snapshot::<T>(path) {
+        replace_bytes(&backup_path(path), previous.as_bytes())?;
+    }
+    replace_bytes(path, json.as_bytes())
+}
 
+fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = temp_path(path);
     let write_res = (|| -> Result<()> {
         let mut f = File::create(&tmp)
             .with_context(|| format!("Failed to create temp file {}", tmp.display()))?;
-        f.write_all(json.as_bytes())
+        f.write_all(bytes)
             .with_context(|| format!("Failed to write temp file {}", tmp.display()))?;
         f.sync_all()
             .with_context(|| format!("Failed to sync temp file {}", tmp.display()))?;
@@ -130,16 +139,26 @@ fn atomic_replace_file(src: &Path, dst: &Path) -> Result<()> {
 }
 
 fn read_and_parse_bounded<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let meta = fs::metadata(path)?;
+    read_snapshot(path).map(|(value, _)| value)
+}
+
+fn read_snapshot<T: DeserializeOwned>(path: &Path) -> Result<(T, String)> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
     if meta.len() == 0 {
         return Err(anyhow!("Empty JSON file"));
     }
     if meta.len() > MAX_JSON_FILE_BYTES {
         return Err(anyhow!("JSON file exceeds {} byte safety cap", MAX_JSON_FILE_BYTES));
     }
-    let content = fs::read_to_string(path)?;
+    let mut content = String::new();
+    file.take(MAX_JSON_FILE_BYTES + 1)
+        .read_to_string(&mut content)?;
+    if content.len() as u64 > MAX_JSON_FILE_BYTES {
+        return Err(anyhow!("JSON grew beyond read limit"));
+    }
     let parsed: T = serde_json::from_str(content.trim_start_matches('\u{feff}'))?;
-    Ok(parsed)
+    Ok((parsed, content))
 }
 
 /// Safely loads JSON from `path`. If corrupted/truncated/oversized:
@@ -331,6 +350,21 @@ mod tests {
             .count();
         assert_eq!(leftover_tmp, 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wrong_schema_cannot_replace_backup() {
+        let dir = unique_test_dir("schema");
+        let path = dir.join("state.json");
+        let good = DummyState::default();
+        atomic_write_json(&backup_path(&path), &good, false).unwrap();
+        fs::write(&path, "[]").unwrap();
+        atomic_write_json(&path, &good, true).unwrap();
+        assert_eq!(
+            read_and_parse_bounded::<DummyState>(&backup_path(&path)).unwrap(),
+            good
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

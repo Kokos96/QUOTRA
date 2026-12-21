@@ -9,7 +9,21 @@ pub struct CodexProvider {
     client: reqwest::Client,
 }
 
+// Keep account IDs and bearer tokens out of cache, history and diagnostics.
+fn account_scope(id: &str) -> Option<String> {
+    if id.trim().is_empty() {
+        return None;
+    }
+    let hash = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    Some(hash.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl CodexProvider {
+    pub fn current_scope() -> Option<String> {
+        let (_, id) = Self::read_credentials().ok()?;
+        account_scope(&id?)
+    }
+
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::builder()
@@ -27,7 +41,7 @@ impl CodexProvider {
     fn read_credentials() -> Result<(String, Option<String>)> {
         let path = Self::auth_path()?;
         let content = std::fs::read_to_string(&path)
-            .with_context(|| format!("Не знайдено {}", path.display()))?;
+            .context("Не вдалося прочитати .codex/auth.json")?;
         let auth: CodexAuthFile = serde_json::from_str(&content)?;
         let tokens = auth
             .tokens
@@ -81,15 +95,24 @@ fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> Option<QuotaWi
     let reset_at: Option<DateTime<Utc>> = if let Some(ts) = w.reset_at.filter(|&t| t > 0) {
         Utc.timestamp_opt(ts, 0).single()
     } else if let Some(secs) = w.reset_after_seconds.filter(|&s| s >= 0) {
-        Some(Utc::now() + chrono::Duration::seconds(secs))
+        chrono::Duration::try_seconds(secs).and_then(|d| Utc::now().checked_add_signed(d))
     } else {
         None
     };
 
+    // Explicit durations take precedence over API slot order.
+    let id = match w.limit_window_seconds {
+        Some(18_000) => "primary",
+        Some(604_800) => "secondary",
+        Some(s) if s > 0 => "other",
+        Some(_) => return None,
+        None => id,
+    };
     let label = match w.limit_window_seconds {
-        Some(s) if s >= 5 * 86400 => "Тижневий ліміт".to_string(),
+        Some(604_800) => "Тижневий ліміт".to_string(),
         Some(s) if s >= 3600 => format!("Ліміт {}г", s / 3600),
-        _ => default_label.to_string(),
+        Some(s) => format!("Ліміт {s}с"),
+        None => default_label.to_string(),
     };
 
     Some(QuotaWindow {
@@ -106,6 +129,7 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
         .map_err(|e| anyhow!("Некоректний JSON від Codex API: {}", e))?;
     let Some(rl) = resp.rate_limit else {
         return Ok(QuotaInfo {
+            account_scope: None,
             id: "codex".to_string(),
             short_name: "CDX".to_string(),
             provider_name: "Codex".to_string(),
@@ -140,6 +164,7 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
 
     if windows.is_empty() {
         return Ok(QuotaInfo {
+            account_scope: None,
             id: "codex".to_string(),
             short_name: "CDX".to_string(),
             provider_name: "Codex".to_string(),
@@ -159,6 +184,7 @@ pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
     let exhausted = windows.iter().any(|w| w.remaining_percent <= 0.01);
 
     Ok(QuotaInfo {
+        account_scope: None,
         id: "codex".to_string(),
         short_name: "CDX".to_string(),
         provider_name: "Codex".to_string(),
@@ -212,8 +238,9 @@ impl QuotaProvider for CodexProvider {
         Box::pin(async move {
             let (token, account_id) = match Self::read_credentials() {
                 Ok(c) => c,
-                Err(e) => {
+                Err(_) => {
                     return Ok(QuotaInfo {
+                        account_scope: None,
                         id: self.id().to_string(),
                         short_name: self.short_name().to_string(),
                         provider_name: self.name().to_string(),
@@ -222,7 +249,7 @@ impl QuotaProvider for CodexProvider {
                         last_updated: Utc::now(),
                         data_source: self.data_source().to_string(),
                         status: AvailabilityStatus::AuthRequired,
-                        status_note: Some(crate::privacy::sanitize_sensitive(&e.to_string())),
+                        status_note: Some("Потрібен вхід у Codex".into()),
                     });
                 }
             };
@@ -234,6 +261,7 @@ impl QuotaProvider for CodexProvider {
                 .header("User-Agent", "codex-cli")
                 .header("Accept", "application/json");
 
+            let scope = account_id.as_deref().and_then(account_scope);
             if let Some(acc) = account_id {
                 req = req.header("chatgpt-account-id", acc);
             }
@@ -251,6 +279,7 @@ impl QuotaProvider for CodexProvider {
             let status = resp.status();
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 return Ok(QuotaInfo {
+                    account_scope: None,
                     id: self.id().to_string(),
                     short_name: self.short_name().to_string(),
                     provider_name: self.name().to_string(),
@@ -270,7 +299,10 @@ impl QuotaProvider for CodexProvider {
             }
 
             let body = resp.text().await?;
-            parse_wham_usage(&body)
+            let mut info =
+                parse_wham_usage(&body).map_err(|_| anyhow!("Некоректна відповідь Codex"))?;
+            info.account_scope = scope;
+            Ok(info)
         })
     }
 }
@@ -278,6 +310,29 @@ impl QuotaProvider for CodexProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_weekly_primary_and_extreme_reset() {
+        let q = parse_wham_usage(
+            r#"{"rate_limit":{"primary_window":{"used_percent":7,
+            "limit_window_seconds":604800,"reset_after_seconds":9223372036854775807}}}"#,
+        )
+        .unwrap();
+        assert!(q.primary_5h_window().is_none());
+        assert!(q.weekly_window().unwrap().reset_at.is_none());
+    }
+
+    #[test]
+    fn cached_codex_requires_matching_account() {
+        let mut q =
+            parse_wham_usage(r#"{"rate_limit":{"primary_window":{"used_percent":7}}}"#).unwrap();
+        assert!(!q.matches_scope(None));
+        assert!(account_scope(" ").is_none());
+        q.account_scope = account_scope("synthetic-one");
+        assert!(q.matches_scope(account_scope("synthetic-one").as_deref()));
+        assert!(!q.matches_scope(account_scope("synthetic-two").as_deref()));
+        assert!(!serde_json::to_string(&q).unwrap().contains("synthetic-one"));
+    }
 
     #[test]
     fn test_parse_wham_usage_dual_windows() {

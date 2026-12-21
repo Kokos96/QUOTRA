@@ -75,8 +75,8 @@ pub fn parse_releases_json(json: &str, current_version: &str) -> UpdateState {
             continue;
         }
         let Some(tag) = rel.tag_name else { continue };
-        let clean = tag.trim().trim_start_matches('v').trim();
-        if parse_semver_parts(clean).is_none() {
+        let clean = tag.strip_prefix('v').unwrap_or(&tag);
+        if parse_semver_parts(&tag).is_none() {
             continue;
         }
         match &best {
@@ -98,11 +98,21 @@ pub fn parse_releases_json(json: &str, current_version: &str) -> UpdateState {
 }
 
 fn parse_semver_parts(s: &str) -> Option<(u32, u32, u32)> {
-    let no_prefix = s.trim().trim_start_matches('v').trim();
-    // Strip build metadata (+build.1)
-    let core = no_prefix.split('+').next()?.trim();
-    // Reject prerelease suffixes (-rc.1, -beta.1) so they are never treated as stable releases
-    if core.contains('-') {
+    let version = s.strip_prefix('v').unwrap_or(s);
+    let (core, build) = version
+        .split_once('+')
+        .map_or((version, None), |(v, b)| (v, Some(b)));
+    if let Some(metadata) = build {
+        if metadata.split('.').any(|part| {
+            part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) {
+            return None;
+        }
+    }
+    if core
+        .split('.')
+        .any(|n| (n.len() > 1 && n.starts_with('0')) || !n.bytes().all(|b| b.is_ascii_digit()))
+    {
         return None;
     }
     let mut parts = core.split('.');
@@ -151,6 +161,21 @@ pub fn open_releases_page() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_stable_tags_are_ignored() {
+        for tag in [
+            "vv2.0.0",
+            "v02.0.0",
+            "2.0.0+",
+            "2.0.0+a..b",
+            "2.0.0+a+b",
+            "2.0.0+x!",
+        ] {
+            let body = serde_json::json!([{"tag_name":tag}]).to_string();
+            assert_eq!(parse_releases_json(&body, "1.0.1"), UpdateState::NoReleases);
+        }
+    }
 
     #[test]
     fn test_semver_comparison_rules() {

@@ -73,6 +73,8 @@ fn default_win_id() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuotaInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_scope: Option<String>,
     pub id: String,
     pub short_name: String,
     pub provider_name: String,
@@ -87,6 +89,10 @@ pub struct QuotaInfo {
 }
 
 impl QuotaInfo {
+    pub fn matches_scope(&self, scope: Option<&str>) -> bool {
+        self.id != "codex" || (scope.is_some() && self.account_scope.as_deref() == scope)
+    }
+
     pub fn primary_remaining(&self) -> Option<f32> {
         self.primary_5h_window().map(|w| w.remaining_percent)
     }

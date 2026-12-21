@@ -119,7 +119,11 @@ pub fn render_quickview_pixmap(
                 false,
             );
 
-            let ptxt = p5.map(|v| format!("{:.0}%", v)).unwrap_or_else(|| "—".into());
+            let ptxt = match p5 {
+                Some(v) if q.status.has_fresh_data() => format!("{v:.0}%"),
+                Some(v) => format!("~{v:.0}%"),
+                None => "—".into(),
+            };
             let pw = renderer.measure_text(&ptxt, 15.0 * s, true);
             fill_circle(&mut pixmap, wf - pad - pw - 9.0 * s, y + 15.0 * s, 2.8 * s, col);
             renderer.draw_text(

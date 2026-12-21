@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistorySample {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_scope: Option<String>,
     pub recorded_at: DateTime<Utc>,
     pub provider_id: String,
     pub window_id: String,
@@ -36,7 +38,7 @@ impl UsageHistory {
     pub fn record_snapshot(&mut self, quotas: &[QuotaInfo]) {
         let now = Utc::now();
         for q in quotas {
-            if !q.status.has_fresh_data() {
+            if !q.status.has_fresh_data() || !q.matches_scope(q.account_scope.as_deref()) {
                 continue;
             }
             for w in &q.windows {
@@ -51,7 +53,11 @@ impl UsageHistory {
                     .samples
                     .iter()
                     .rev()
-                    .find(|s| s.provider_id == q.id && s.window_id == w.id)
+                    .find(|s| {
+                        s.provider_id == q.id
+                            && s.window_id == w.id
+                            && s.account_scope == q.account_scope
+                    })
                     .map(|last| {
                         (now - last.recorded_at) < Duration::minutes(2)
                             && (last.remaining_percent - w.remaining_percent).abs() < 0.05
@@ -60,6 +66,7 @@ impl UsageHistory {
 
                 if !is_dup {
                     self.samples.push(HistorySample {
+                        account_scope: q.account_scope.clone(),
                         recorded_at: now,
                         provider_id: q.id.clone(),
                         window_id: w.id.clone(),
@@ -82,13 +89,17 @@ impl UsageHistory {
         self.save();
     }
 
-    pub fn export_csv(&self) -> Option<std::path::PathBuf> {
+    pub fn export_csv(&self, scope: Option<&str>) -> Option<std::path::PathBuf> {
         let dir = directories::UserDirs::new()
             .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
             .or_else(AppConfig::data_dir)?;
         let path = dir.join("quotra-history.csv");
         let mut out = String::from("recorded_at,provider_id,window_id,remaining_percent,reset_at\n");
         for s in &self.samples {
+            if s.provider_id == "codex" && (scope.is_none() || s.account_scope.as_deref() != scope)
+            {
+                continue;
+            }
             let rst = s
                 .reset_at
                 .map(|r| r.to_rfc3339())
@@ -108,7 +119,7 @@ impl UsageHistory {
 
     pub fn recent_for_window(
         &self,
-        provider_id: &str,
+        quota: &QuotaInfo,
         window_id: &str,
         hours: i64,
     ) -> Vec<&HistorySample> {
@@ -116,7 +127,8 @@ impl UsageHistory {
         self.samples
             .iter()
             .filter(|s| {
-                s.provider_id == provider_id
+                s.provider_id == quota.id
+                    && quota.matches_scope(s.account_scope.as_deref())
                     && s.window_id == window_id
                     && s.recorded_at >= cutoff
             })
@@ -127,14 +139,14 @@ impl UsageHistory {
     /// Uses only post-reset monotonic usage samples (at least 3 samples over >= 5 minutes).
     pub fn estimate_exhaustion(
         &self,
-        provider_id: &str,
+        quota: &QuotaInfo,
         window_id: &str,
         current_pct: f32,
     ) -> Option<(f32, i64)> {
         if current_pct <= 0.5 {
             return None;
         }
-        let recent = self.recent_for_window(provider_id, window_id, 5);
+        let recent = self.recent_for_window(quota, window_id, 5);
         if recent.len() < 3 {
             return None;
         }
@@ -176,7 +188,8 @@ mod tests {
     #[test]
     fn test_history_records_and_prunes() {
         let mut h = UsageHistory::default();
-        let q = QuotaInfo {
+        let mut q = QuotaInfo {
+            account_scope: Some("synthetic-a".into()),
             id: "codex".into(),
             short_name: "CDX".into(),
             provider_name: "Codex".into(),
@@ -193,8 +206,13 @@ mod tests {
             status: AvailabilityStatus::Connected,
             status_note: None,
         };
-        h.record_snapshot(&[q]);
+        h.record_snapshot(std::slice::from_ref(&q));
         assert_eq!(h.samples.len(), 1);
-        assert_eq!(h.recent_for_window("codex", "primary", 24).len(), 1);
+        assert_eq!(h.recent_for_window(&q, "primary", 24).len(), 1);
+        q.account_scope = Some("synthetic-b".into());
+        assert!(h.recent_for_window(&q, "primary", 24).is_empty());
+        h.record_snapshot(std::slice::from_ref(&q));
+        assert_eq!(h.samples.len(), 2);
+        assert_eq!(h.recent_for_window(&q, "primary", 24).len(), 1);
     }
 }

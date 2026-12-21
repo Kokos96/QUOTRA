@@ -57,7 +57,7 @@ mod win_app {
         MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_F5, VK_LEFT, VK_RIGHT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadCursorW, PostMessageW,
         PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         ShowWindow, TrackPopupMenu, TranslateMessage, HMENU, IDC_ARROW, MF_CHECKED, MF_SEPARATOR,
@@ -93,6 +93,7 @@ mod win_app {
         history_enabled: Arc<AtomicBool>,
         refreshing: Arc<AtomicBool>,
         config: AppConfig,
+        hotkey_registered: bool,
         renderer: Renderer,
         notif_engine: NotificationEngine,
         pill_hwnd: HWND,
@@ -126,10 +127,42 @@ mod win_app {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    fn sync_hotkey(app: &mut SharedState) {
+        let enabled = app.config.hotkey_enabled;
+        if enabled == app.hotkey_registered {
+            return;
+        }
+        let result = unsafe {
+            if enabled {
+                RegisterHotKey(
+                    app.pill_hwnd,
+                    HOTKEY_ID,
+                    HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
+                    b'Q' as u32,
+                )
+            } else {
+                UnregisterHotKey(app.pill_hwnd, HOTKEY_ID)
+            }
+        };
+        if result.is_ok() {
+            app.hotkey_registered = enabled;
+        } else {
+            app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
+                "Ctrl+Shift+Q недоступно".into()
+            } else {
+                "Ctrl+Shift+Q unavailable".into()
+            });
+        }
+    }
+
     pub fn run() {
         std::panic::set_hook(Box::new(|info| {
             if let Some(dir) = AppConfig::data_dir() {
-                let safe = crate::privacy::sanitize_sensitive(&format!("{}", info));
+                // Panic payloads may contain arbitrary user or provider data.
+                let safe = info
+                    .location()
+                    .map(|l| format!("line {}:{}", l.line(), l.column()))
+                    .unwrap_or_default();
                 let msg = format!("[{}] PANIC: {}\n", chrono::Local::now(), safe);
                 let _ = std::fs::OpenOptions::new()
                     .create(true)
@@ -145,7 +178,7 @@ mod win_app {
             let mutex_str = if AppConfig::is_portable() {
                 let mut h: u64 = 0xcbf29ce484222325;
                 if let Some(dir) = AppConfig::data_dir() {
-                    for b in dir.to_string_lossy().as_bytes() {
+                    for b in dir.to_string_lossy().to_lowercase().as_bytes() {
                         h ^= *b as u64;
                         h = h.wrapping_mul(0x100000001b3);
                     }
@@ -155,7 +188,10 @@ mod win_app {
                 "Local\\QUOTRA_SingleInstance_Mutex".to_string()
             };
             let mutex_name = wide(&mutex_str);
-            let _mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
+            let Ok(handle) = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) else {
+                return;
+            };
+            let _mutex = windows::core::Owned::new(handle);
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 return;
             }
@@ -246,7 +282,11 @@ mod win_app {
             let taskbar_created_msg = RegisterWindowMessageW(PCWSTR(tb_created_str.as_ptr()));
 
             let config = AppConfig::load();
-            let cached = AppConfig::load_cache();
+            let mut cached = AppConfig::load_cache();
+            if cached.iter().any(|q| q.id == "codex") {
+                let scope = CodexProvider::current_scope();
+                cached.retain(|q| q.matches_scope(scope.as_deref()));
+            }
             let quotas = Arc::new(RwLock::new(cached.clone()));
             let history = Arc::new(RwLock::new(UsageHistory::load()));
             let update_state = Arc::new(RwLock::new(UpdateState::Idle));
@@ -254,14 +294,13 @@ mod win_app {
             let refresh_interval = Arc::new(AtomicU64::new(config.refresh_interval_secs));
             let history_enabled = Arc::new(AtomicBool::new(config.history_enabled));
             let refreshing = Arc::new(AtomicBool::new(false));
-            let hk_enabled = config.hotkey_enabled;
             let initial_view = if config.onboarding_done {
                 FlyoutView::Overview
             } else {
                 FlyoutView::Welcome
             };
 
-            let state = SharedState {
+            let mut state = SharedState {
                 quotas: quotas.clone(),
                 history: history.clone(),
                 update_state,
@@ -270,6 +309,7 @@ mod win_app {
                 history_enabled: history_enabled.clone(),
                 refreshing: refreshing.clone(),
                 config,
+                hotkey_registered: false,
                 renderer: Renderer::new(),
                 notif_engine: NotificationEngine::default(),
                 pill_hwnd,
@@ -295,16 +335,16 @@ mod win_app {
                 anim_running: false,
             };
 
+            sync_hotkey(&mut state);
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(state);
             });
 
-            if hk_enabled {
-                let _ = RegisterHotKey(pill_hwnd, HOTKEY_ID, HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0), b'Q' as u32);
-            }
-
             redraw_pill();
-            let _ = SetTimer(pill_hwnd, TIMER_SYNC_ID, 1000, None);
+            if SetTimer(pill_hwnd, TIMER_SYNC_ID, 1000, None) == 0 {
+                let _ = DestroyWindow(pill_hwnd);
+                return;
+            }
 
             spawn_poller(
                 pill_hwnd.0 as isize,
@@ -317,7 +357,7 @@ mod win_app {
             );
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -357,9 +397,14 @@ mod win_app {
                             Ok(info) => results.push(info),
                             Err(e) => {
                                 // Preserve last known valid windows as Stale instead of wiping them out
+                                let scope = if p.id() == "codex" {
+                                    CodexProvider::current_scope()
+                                } else {
+                                    None
+                                };
                                 if let Some(prev) = previous
                                     .iter()
-                                    .find(|q| q.id == p.id() && !q.windows.is_empty())
+                                    .find(|q| q.id == p.id() && !q.windows.is_empty() && q.matches_scope(scope.as_deref()))
                                 {
                                     let mut stale = prev.clone();
                                     stale.status = AvailabilityStatus::Stale;
@@ -368,6 +413,7 @@ mod win_app {
                                     results.push(stale);
                                 } else {
                                     results.push(QuotaInfo {
+                                        account_scope: None,
                                         id: p.id().to_string(),
                                         short_name: p.short_name().to_string(),
                                         provider_name: p.name().to_string(),
@@ -432,7 +478,10 @@ mod win_app {
         to.iter()
             .map(|tq| {
                 let mut out = tq.clone();
-                if let Some(fq) = from.iter().find(|p| p.id == tq.id) {
+                if let Some(fq) = from
+                    .iter()
+                    .find(|p| p.id == tq.id && p.matches_scope(tq.account_scope.as_deref()))
+                {
                     for tw in &mut out.windows {
                         if let Some(fw) = fq.windows.iter().find(|w| w.id == tw.id) {
                             tw.remaining_percent =
@@ -519,7 +568,9 @@ mod win_app {
         });
         if let Some(h) = hwnd {
             unsafe {
-                let _ = SetTimer(h, TIMER_ANIM_ID, 16, None);
+                if SetTimer(h, TIMER_ANIM_ID, 16, None) == 0 {
+                    stop_anim_timer();
+                }
             }
         }
     }
@@ -598,11 +649,14 @@ mod win_app {
                 0
             };
 
+            // Show actual registration without overwriting the preference on startup conflicts.
+            let mut displayed_config = app.config.clone();
+            displayed_config.hotkey_enabled = app.hotkey_registered;
             let (pm_pos, layout) = prepare_flyout(
                 &app.renderer,
                 &snapshot,
                 &hist_snap,
-                &app.config,
+                &displayed_config,
                 &anchor,
                 &app.view,
                 is_ref,
@@ -769,7 +823,9 @@ mod win_app {
                     });
                     redraw_flyout();
                 }
-                CMD_QUIT => PostQuitMessage(0),
+                CMD_QUIT => {
+                    let _ = DestroyWindow(hwnd);
+                }
                 _ => {}
             }
         }
@@ -1002,6 +1058,7 @@ mod win_app {
                             app.config.cycle_refresh_interval();
                             app.refresh_interval
                                 .store(app.config.refresh_interval_secs, Ordering::Relaxed);
+                            app.refresh_notify.notify_one();
                             app.config.save();
                         }
                     }
@@ -1116,7 +1173,14 @@ mod win_app {
                 APP.with(|cell| {
                     if let Ok(mut b) = cell.try_borrow_mut() {
                         if let Some(app) = b.as_mut() {
-                            let ok = app.history.read().ok().and_then(|h| h.export_csv()).is_some();
+                            let ok = app
+                                .history
+                                .read()
+                                .ok()
+                                .and_then(|h| {
+                                    h.export_csv(CodexProvider::current_scope().as_deref())
+                                })
+                                .is_some();
                             if ok {
                                 app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
                                     "CSV збережено у Downloads".into()
@@ -1130,36 +1194,25 @@ mod win_app {
                 redraw_flyout();
             }
             FlyoutAction::ResetSettings => {
-                let hk_info = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return None };
-                    let app = b.as_mut()?;
+                APP.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(app) = b.as_mut() else { return };
                     app.config.reset_to_defaults();
                     app.refresh_interval
                         .store(app.config.refresh_interval_secs, Ordering::Relaxed);
                     app.history_enabled
                         .store(app.config.history_enabled, Ordering::Relaxed);
-                    app.config.save();
                     app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
                         "Налаштування скинуто".into()
                     } else {
                         "Settings reset".into()
                     });
-                    Some((app.pill_hwnd, app.config.hotkey_enabled))
+                    sync_hotkey(app);
+                    app.config.save();
+                    app.refresh_notify.notify_one();
                 });
-                if let Some((hwnd, enabled)) = hk_info {
-                    unsafe {
-                        if enabled {
-                            let _ = RegisterHotKey(
-                                hwnd,
-                                HOTKEY_ID,
-                                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0),
-                                b'Q' as u32,
-                            );
-                        } else {
-                            let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
-                        }
-                    }
-                }
                 redraw_pill();
                 redraw_flyout();
             }
@@ -1167,22 +1220,20 @@ mod win_app {
                 open_url("https://github.com/Kokos96/QUOTRA");
             }
             FlyoutAction::ToggleHotkey => {
-                let reg_info = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return None };
-                    let app = b.as_mut()?;
-                    app.config.hotkey_enabled = !app.config.hotkey_enabled;
-                    app.config.save();
-                    Some((app.pill_hwnd, app.config.hotkey_enabled))
-                });
-                if let Some((hwnd, enabled)) = reg_info {
-                    unsafe {
-                        if enabled {
-                            let _ = RegisterHotKey(hwnd, HOTKEY_ID, HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0), b'Q' as u32);
-                        } else {
-                            let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
-                        }
+                APP.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(app) = b.as_mut() else { return };
+                    app.config.hotkey_enabled = !app.hotkey_registered;
+                    app.backup_note = None;
+                    sync_hotkey(app);
+                    if app.config.hotkey_enabled == app.hotkey_registered {
+                        app.config.save();
+                    } else {
+                        app.config.hotkey_enabled = app.hotkey_registered;
                     }
-                }
+                });
                 redraw_flyout();
             }
             FlyoutAction::SwapProviders => {
@@ -1295,7 +1346,14 @@ mod win_app {
                 redraw_pill();
                 redraw_flyout();
             }
-            FlyoutAction::Quit => unsafe { PostQuitMessage(0) },
+            FlyoutAction::Quit => {
+                let pill = APP.with(|c| c.try_borrow().ok()?.as_ref().map(|app| app.pill_hwnd));
+                if let Some(hwnd) = pill {
+                    unsafe {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                }
+            }
         }
     }
 
@@ -1323,6 +1381,13 @@ mod win_app {
         }
 
         match msg {
+            WM_HOTKEY | WM_APP_DATA_UPDATED | WM_APP_UPDATE_CHECKED
+                if APP.with(|c| c.try_borrow_mut().is_err()) =>
+            {
+                // Reentrant dispatch cannot mutate state until the outer callback returns.
+                let _ = PostMessageW(hwnd, msg, wparam, lparam);
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 if wparam.0 as i32 == HOTKEY_ID {
                     toggle_flyout();
@@ -1668,6 +1733,7 @@ mod qa_render_tests {
     fn sample_quotas(codex_primary_pct: f32) -> Vec<QuotaInfo> {
         vec![
             QuotaInfo {
+                account_scope: Some("sample".into()),
                 id: "codex".into(),
                 short_name: "CDX".into(),
                 provider_name: "Codex".into(),
@@ -1694,6 +1760,7 @@ mod qa_render_tests {
                 status_note: None,
             },
             QuotaInfo {
+                account_scope: None,
                 id: "antigravity".into(),
                 short_name: "AGY".into(),
                 provider_name: "Antigravity".into(),
@@ -1720,6 +1787,7 @@ mod qa_render_tests {
         let mut hist = UsageHistory::default();
         for i in 0..8 {
             hist.samples.push(HistorySample {
+                account_scope: Some("sample".into()),
                 recorded_at: Utc::now() - Duration::minutes((8 - i) * 15),
                 provider_id: "codex".into(),
                 window_id: "primary".into(),
@@ -1935,6 +2003,7 @@ mod qa_render_tests {
             }
             vec![
                 QuotaInfo {
+                    account_scope: None,
                     id: "codex".into(),
                     short_name: "CDX".into(),
                     provider_name: "Codex".into(),
@@ -1946,6 +2015,7 @@ mod qa_render_tests {
                     status_note: None,
                 },
                 QuotaInfo {
+                    account_scope: None,
                     id: "antigravity".into(),
                     short_name: "AGY".into(),
                     provider_name: "Antigravity".into(),

@@ -5,6 +5,7 @@ edition = "2021"
 description = "Native minimalist Windows 11 taskbar widget for tracking AI usage limits (Codex, Antigravity, etc.)"
 
 [dependencies]
+ring = "0.17"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

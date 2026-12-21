@@ -394,6 +394,7 @@ pub fn render_taskbar_pixmap(
 
 fn format_provider_pct(q: &QuotaInfo) -> String {
     match q.primary_5h_window() {
+        Some(w) if !q.status.has_fresh_data() => format!("~{:.0}%", w.remaining_percent),
         Some(w) => format!("{:.0}%", w.remaining_percent),
         None => "—".to_string(),
     }
@@ -413,6 +414,13 @@ fn build_compact_text(quotas: &[QuotaInfo]) -> String {
         .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
         .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
     match min_pct {
+        Some(v)
+            if quotas
+                .iter()
+                .any(|q| !q.status.has_fresh_data() && q.primary_remaining() == Some(v)) =>
+        {
+            format!("~{v:.0}%")
+        }
         Some(v) => format!("{:.0}%", v),
         None => "—".to_string(),
     }
