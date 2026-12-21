@@ -1,20 +1,27 @@
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const RELEASES_URL: &str = "https://github.com/Kokos96/QUOTRA/releases/latest";
+pub const RELEASES_URL: &str = "https://github.com/Kokos96/QUOTRA/releases";
+const RELEASES_API_URL: &str = "https://api.github.com/repos/Kokos96/QUOTRA/releases?per_page=10";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateState {
     Idle,
     Checking,
     UpToDate,
+    NoReleases,
+    RateLimited,
     Available(String),
     Failed,
 }
 
 #[derive(Deserialize)]
 struct GhRelease {
-    tag_name: String,
+    tag_name: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
 }
 
 pub async fn check_latest_release() -> UpdateState {
@@ -28,45 +35,85 @@ pub async fn check_latest_release() -> UpdateState {
     };
 
     let resp = match client
-        .get("https://api.github.com/repos/Kokos96/QUOTRA/releases/latest")
+        .get(RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) if r.status().as_u16() == 404 => return UpdateState::UpToDate,
-        _ => return UpdateState::Failed,
+        Ok(r) => r,
+        Err(_) => return UpdateState::Failed,
     };
 
-    let Ok(rel) = resp.json::<GhRelease>().await else {
+    let status = resp.status().as_u16();
+    if status == 404 {
+        return UpdateState::NoReleases;
+    }
+    if status == 403 || status == 429 {
+        return UpdateState::RateLimited;
+    }
+    if !(200..300).contains(&status) {
+        return UpdateState::Failed;
+    }
+
+    let Ok(body) = resp.text().await else {
         return UpdateState::Failed;
     };
 
-    let latest = rel.tag_name.trim_start_matches('v').trim();
-    if is_newer_version(latest, CURRENT_VERSION) {
-        UpdateState::Available(latest.to_string())
+    parse_releases_json(&body, CURRENT_VERSION)
+}
+
+/// Pure testable parser for GitHub `/releases` JSON array.
+/// Filters out drafts and prereleases; never treats empty releases as confirmed UpToDate.
+pub fn parse_releases_json(json: &str, current_version: &str) -> UpdateState {
+    let Ok(releases) = serde_json::from_str::<Vec<GhRelease>>(json) else {
+        return UpdateState::Failed;
+    };
+
+    let mut best: Option<String> = None;
+    for rel in releases {
+        if rel.draft || rel.prerelease {
+            continue;
+        }
+        let Some(tag) = rel.tag_name else { continue };
+        let clean = tag.trim().trim_start_matches('v').trim();
+        if parse_semver_parts(clean).is_none() {
+            continue;
+        }
+        match &best {
+            None => best = Some(clean.to_string()),
+            Some(prev) if is_newer_version(clean, prev) => best = Some(clean.to_string()),
+            _ => {}
+        }
+    }
+
+    let Some(latest) = best else {
+        return UpdateState::NoReleases;
+    };
+
+    if is_newer_version(&latest, current_version) {
+        UpdateState::Available(latest)
     } else {
         UpdateState::UpToDate
     }
 }
 
-fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> Vec<u32> {
-        s.split('.').filter_map(|p| p.parse::<u32>().ok()).collect()
-    };
-    let a = parse(latest);
-    let b = parse(current);
-    let n = a.len().max(b.len());
-    for i in 0..n {
-        let va = *a.get(i).unwrap_or(&0);
-        let vb = *b.get(i).unwrap_or(&0);
-        if va > vb {
-            return true;
-        }
-        if va < vb {
-            return false;
-        }
+fn parse_semver_parts(s: &str) -> Option<(u32, u32, u32)> {
+    let core = s.trim().trim_start_matches('v').split('-').next()?.trim();
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
     }
-    false
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    match (parse_semver_parts(latest), parse_semver_parts(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
 }
 
 #[cfg(windows)]
@@ -93,4 +140,41 @@ pub fn open_url(url_str: &str) {
 #[cfg(windows)]
 pub fn open_releases_page() {
     open_url(RELEASES_URL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_semver_comparison_rules() {
+        assert!(is_newer_version("v1.0.1", "v1.0.0"));
+        assert!(is_newer_version("v1.0.10", "v1.0.9"));
+        assert!(is_newer_version("v1.10.0", "v1.9.0"));
+        assert!(!is_newer_version("v1.0.1", "1.0.1"));
+        assert!(!is_newer_version("1.0.1", "v1.0.1"));
+        assert!(is_newer_version("v2.0.0", "v1.99.99"));
+        assert!(!is_newer_version("v1.0.0", "v1.0.1"));
+    }
+
+    #[test]
+    fn test_releases_empty_draft_prerelease_and_invalid() {
+        assert_eq!(parse_releases_json("[]", "1.0.1"), UpdateState::NoReleases);
+        assert_eq!(
+            parse_releases_json(
+                r#"[{"tag_name":"v2.0.0","draft":true,"prerelease":false},{"tag_name":"v2.0.0-beta.1","draft":false,"prerelease":true}]"#,
+                "1.0.1"
+            ),
+            UpdateState::NoReleases
+        );
+        assert_eq!(
+            parse_releases_json(r#"[{"tag_name":"v1.0.1","draft":false,"prerelease":false}]"#, "1.0.1"),
+            UpdateState::UpToDate
+        );
+        assert_eq!(
+            parse_releases_json(r#"[{"tag_name":"v1.0.2","draft":false,"prerelease":false}]"#, "1.0.1"),
+            UpdateState::Available("1.0.2".to_string())
+        );
+        assert_eq!(parse_releases_json("{bad json", "1.0.1"), UpdateState::Failed);
+    }
 }

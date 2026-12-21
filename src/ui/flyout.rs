@@ -1326,6 +1326,8 @@ fn render_settings(
                 UpdateState::Idle => if uk { "Оновлення" } else { "Updates" }.to_string(),
                 UpdateState::Checking => "...".to_string(),
                 UpdateState::UpToDate => if uk { "Актуально" } else { "Latest" }.to_string(),
+                UpdateState::NoReleases => if uk { "Немає релізів" } else { "No releases" }.to_string(),
+                UpdateState::RateLimited => if uk { "Ліміт API" } else { "Rate limit" }.to_string(),
                 UpdateState::Available(v) => format!("v{} ›", v),
                 UpdateState::Failed => if uk { "Помилка" } else { "Retry" }.to_string(),
             };
@@ -1350,7 +1352,8 @@ fn render_settings(
 
     // Compact footer: version / status note left + subtle secondary Quit action right
     stroke_line(pixmap, pad, hf - 34.0 * s, pad + content_w, hf - 34.0 * s, 1.0, palette.border_subtle);
-    let foot_left = backup_note.unwrap_or("QUOTRA v1.0.0 · MIT");
+    let default_ver = format!("QUOTRA v{} · MIT", crate::updater::CURRENT_VERSION);
+    let foot_left = backup_note.unwrap_or(&default_ver);
     renderer.draw_text(pixmap, foot_left, pad, hf - 24.0 * s, 10.8 * s, if backup_note.is_some() { palette.success } else { palette.text_muted }, false);
 
     let quit_txt = t.quit_btn;
