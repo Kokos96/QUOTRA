@@ -1,6 +1,6 @@
 [package]
 name = "quotra"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Native minimalist Windows 11 taskbar widget for tracking AI usage limits (Codex, Antigravity, etc.)"
 

@@ -2,6 +2,16 @@
 
 All notable changes to QUOTRA are documented in this file.
 
+## [1.0.1] - 2026-12-21
+
+### Fixed
+- **Codex & Antigravity Quota Correctness (P0-04, P0-05)**: Missing, null, NaN, or out-of-range `used_percent` values are no longer converted to `0%` or `100%` remaining. Partial windows preserve valid entries while marking invalid windows unavailable; the taskbar strictly displays the 5-hour window (`primary_5h_window()`) and never silently substitutes a weekly window.
+- **Atomic Storage & Corrupted Data Recovery (P0-06, P0-07, P0-11)**: Replaced direct `std::fs::write` in `config.json`, `cache.json`, and `history.json` with atomic write-through replacement (`MoveFileExW` on Windows / atomic `rename` on Unix), single bounded `.bak` / `.corrupt.bak` preservation, 16 MiB safety cap, and automatic fallback recovery. Startup cache entries are explicitly marked `Stale` until refreshed.
+- **Update Checker Hardening (P0-08)**: Distinguished `NoReleases` (HTTP 404 / empty release list) and `RateLimited` (HTTP 403/429) from `UpToDate`, added draft/prerelease filtering, strict semantic version comparison, and hardcoded `RELEASES_URL` so arbitrary API URLs are never opened.
+- **Privacy & Error Sanitization (P0-10)**: Added centralized `src/privacy.rs` redacting Bearer tokens, JWTs, API keys, cookies, `account_id`, and truncating long diagnostic strings in provider errors and `crash.log`.
+- **Runtime Lifecycle & ConPTY Safety (P0-12)**: Bounded ConPTY stdout capture to 512 KiB and ensured full timer + global hotkey cleanup on `WM_DESTROY`.
+- **Reproducible Builds & Windows Metadata (P0-09)**: Tracked `Cargo.lock` in Git, verified `--locked` builds, and embedded `VS_VERSION_INFO` (`1.0.1.0`) in `assets/resources.rc` with unified version display via `env!("CARGO_PKG_VERSION")`.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

@@ -8,7 +8,7 @@
   <p><strong>Native Windows 10 / 11 AI Usage &amp; Quota Control Center</strong></p>
   <p>Track OpenAI Codex and Google Antigravity limits directly in your Windows taskbar — even when all IDEs and terminals are closed.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.0.0-2ea043?style=flat-square" alt="v1.0.0" />
+    <img src="https://img.shields.io/badge/version-1.0.1-2ea043?style=flat-square" alt="v1.0.1" />
     <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Win32%20%2B%20tiny--skia-1f2328?style=flat-square" alt="Rust + Win32" />
     <img src="https://img.shields.io/badge/binary-2.7%20MB-1f2328?style=flat-square" alt="2.7 MB" />
     <img src="https://img.shields.io/badge/idle%20CPU-0%25-1f2328?style=flat-square" alt="0% Idle CPU" />
@@ -42,7 +42,7 @@ Switch between **23 distinct native layouts** with live Taskbar + Flyout preview
 
 ---
 
-## Key Features (v1.0.0)
+## Key Features (v1.0.1)
 
 - **Native Windows 11 / 10 Taskbar Widget**:
   - Anchors cleanly to the left of the system tray (`TrayNotifyWnd`) with configurable pixel offset.
@@ -80,7 +80,7 @@ Switch between **23 distinct native layouts** with live Taskbar + Flyout preview
 
 ## Installation
 
-1. Download `quotra.exe` from [GitHub Releases](https://github.com/Kokos96/QUOTRA/releases/latest).
+1. Download `quotra.exe` (Windows x64) from [GitHub Releases](https://github.com/Kokos96/QUOTRA/releases).
 2. Run `quotra.exe` — no installer, no Rust, no .NET, no WebView2 required.
 3. Optional: enable **Start with Windows** in `Settings -> System`.
 
@@ -97,8 +97,8 @@ Get-FileHash .\quotra.exe -Algorithm SHA256
 Requires Rust toolchain with `x86_64-pc-windows-gnu` (or MSVC on Windows):
 
 ```bash
-cargo test
-cargo build --release --target x86_64-pc-windows-gnu
+cargo test --locked
+cargo build --release --locked --target x86_64-pc-windows-gnu
 ```
 
 Output binary: `target/x86_64-pc-windows-gnu/release/quotra.exe`.
