@@ -5,7 +5,9 @@ mod config;
 mod history;
 mod i18n;
 mod notifications;
+mod privacy;
 mod providers;
+mod storage;
 mod ui;
 mod updater;
 
@@ -127,7 +129,8 @@ mod win_app {
     pub fn run() {
         std::panic::set_hook(Box::new(|info| {
             if let Some(dir) = AppConfig::data_dir() {
-                let msg = format!("[{}] PANIC: {}\n", chrono::Local::now(), info);
+                let safe = crate::privacy::sanitize_sensitive(&format!("{}", info));
+                let msg = format!("[{}] PANIC: {}\n", chrono::Local::now(), safe);
                 let _ = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -348,7 +351,8 @@ mod win_app {
                                 {
                                     let mut stale = prev.clone();
                                     stale.status = AvailabilityStatus::Stale;
-                                    stale.status_note = Some(format!("{}", e));
+                                    stale.status_note =
+                                        Some(crate::privacy::sanitize_sensitive(&format!("{}", e)));
                                     results.push(stale);
                                 } else {
                                     results.push(QuotaInfo {
@@ -360,7 +364,9 @@ mod win_app {
                                         last_updated: chrono::Utc::now(),
                                         data_source: p.data_source().to_string(),
                                         status: AvailabilityStatus::Offline,
-                                        status_note: Some(format!("{}", e)),
+                                        status_note: Some(crate::privacy::sanitize_sensitive(
+                                            &format!("{}", e),
+                                        )),
                                     });
                                 }
                             }
@@ -1434,6 +1440,10 @@ mod win_app {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = KillTimer(hwnd, TIMER_SYNC_ID);
+                let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+                let _ = KillTimer(hwnd, TIMER_HOVER_ID);
+                let _ = KillTimer(hwnd, TIMER_RESUME_ID);
                 let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
                 PostQuitMessage(0);
                 LRESULT(0)
