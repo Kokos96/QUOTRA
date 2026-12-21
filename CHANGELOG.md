@@ -2,9 +2,12 @@
 
 All notable changes to QUOTRA are documented in this file.
 
-## [1.0.1] - 2026-12-21
+## [1.0.1] - Unreleased
 
 ### Fixed
+- Explicit window lengths override Codex slot order. A local account digest separates Codex history, cached readings and alerts. Older unscoped samples are excluded from active charts and exports.
+- Backups rotate atomically after schema validation. The Windows job now includes the CLI from process creation. Shortcut conflicts are reflected in Settings.
+- Panic logs omit payloads and file paths. The manifest version matches the executable metadata.
 - **Codex & Antigravity Quota Correctness (P0-04, P0-05)**: Missing, null, NaN, or out-of-range `used_percent` values are no longer converted to `0%` or `100%` remaining. Partial windows preserve valid entries while marking invalid windows unavailable; the taskbar strictly displays the 5-hour window (`primary_5h_window()`) and never silently substitutes a weekly window.
 - **Atomic Storage & Corrupted Data Recovery (P0-06, P0-07, P0-11)**: Replaced direct `std::fs::write` in `config.json`, `cache.json`, and `history.json` with atomic write-through replacement (`MoveFileExW` on Windows / atomic `rename` on Unix), single bounded `.bak` / `.corrupt.bak` preservation, 16 MiB safety cap, and automatic fallback recovery. Startup cache entries are explicitly marked `Stale` until refreshed.
 - **Update Checker Hardening (P0-08)**: Distinguished `NoReleases` (HTTP 404 / empty release list) and `RateLimited` (HTTP 403/429) from `UpToDate`, added draft/prerelease filtering, strict semantic version comparison, and hardcoded `RELEASES_URL` so arbitrary API URLs are never opened.
@@ -26,10 +29,10 @@ All notable changes to QUOTRA are documented in this file.
 - **Windows 11 Native Integration**: Global hotkey (`Ctrl+Shift+Q`), keyboard navigation (`Esc`, `F5`/`R`, `Left`/`Right`), automatic refresh on system resume (`WM_POWERBROADCAST`), Explorer restart recovery (`TaskbarCreated`), fullscreen auto-hide, and portable mode (`quotra.portable`).
 - **Localization**: Full Ukrainian (`UA`) and English (`EN`) UI language toggle.
 - **GitHub Releases Update Checker**: Async check against `Kokos96/QUOTRA` releases.
-- **Event-Driven 60fps Animations**: Smooth open slide+fade, horizontal screen transitions, number/bar tweening, pressed feedback, and spinning refresh icon with `0%` idle CPU.
+- **Event-Driven 60fps Animations**: Smooth open slide+fade, horizontal screen transitions, number/bar tweening, pressed feedback, and spinning refresh icon with timer-based updates.
 
 ### Fixed
-- **Zero Console Flashes**: Migrated Antigravity CLI invocation to headless Windows ConPTY (`CreatePseudoConsole`) with ANSI code stripping, completely eliminating 1ms `cmd.exe`/`conhost.exe` terminal flashes.
+- **Background CLI polling**: Migrated Antigravity CLI invocation to headless Windows ConPTY (`CreatePseudoConsole`) with ANSI code stripping. Live CLI window behavior remains under observation.
 - **Taskbar Quota Accuracy**: Taskbar now consistently displays the 5-hour quota window for both Codex and Antigravity.
 - **Typography & Icon Quality**: DirectWrite-style stem darkening for crisp bold digits (`Segoe UI Bold`, `Consolas Bold`, `Georgia Serif`) and official Windows 11 `SegoeIcons.ttf` glyphs.
 - **Stability**: Eliminated Win32 `RefCell` re-entrancy panics and added panic logging to `crash.log`.

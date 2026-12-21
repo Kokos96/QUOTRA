@@ -16,3 +16,7 @@
 - [x] Version `1.0.1` unified across `Cargo.toml`, `Cargo.lock`, `assets/resources.rc` (`VERSIONINFO`), UI footer (`env!("CARGO_PKG_VERSION")`), `README.md`, `CHANGELOG.md`.
 - [x] All 22 host regression tests PASS, Windows `--locked` release build PASS (`2,826,752 bytes`).
 - [x] Reports generated in `reports/v1.0.1/`.
+
+## MP-002.2 takeover
+
+The current evidence is in [TAKEOVER.md](TAKEOVER.md), [BENCHMARK.md](BENCHMARK.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md). Earlier acceptance and verification reports apply only to the builds they identify. Use dist/v1.0.1-candidate for this review. The older dist/v1.0.1 executable was running during validation.
