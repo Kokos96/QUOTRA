@@ -102,6 +102,16 @@ impl QuotaInfo {
         })
     }
 
+    /// Returns the weekly window only. Never silently substitutes a 5-hour window.
+    pub fn weekly_window(&self) -> Option<&QuotaWindow> {
+        self.windows.iter().find(|w| {
+            matches!(
+                w.id.as_str(),
+                "secondary" | "wk" | "weekly" | "gemini_weekly" | "third_party_weekly"
+            )
+        })
+    }
+
     /// Returns the window with the lowest remaining percentage for this provider.
     pub fn most_critical_window(&self) -> Option<&QuotaWindow> {
         self.windows.iter().min_by(|a, b| {

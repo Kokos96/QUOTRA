@@ -57,13 +57,10 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T, pretty: bool) -> 
             .with_context(|| format!("Failed to create directory {}", parent.display()))?;
     }
 
-    // Preserve previous valid file in a single bounded `.bak` copy before replacing
-    if path.exists() {
-        if let Ok(meta) = fs::metadata(path) {
-            if meta.len() > 0 && meta.len() <= MAX_JSON_FILE_BYTES {
-                let _ = fs::copy(path, backup_path(path));
-            }
-        }
+    // Preserve previous valid file in a single bounded `.bak` copy before replacing.
+    // Never overwrite a valid `.bak` with an already-corrupted primary file.
+    if path.exists() && read_and_parse_bounded::<serde_json::Value>(path).is_ok() {
+        let _ = fs::copy(path, backup_path(path));
     }
 
     let tmp = temp_path(path);
@@ -141,7 +138,7 @@ fn read_and_parse_bounded<T: DeserializeOwned>(path: &Path) -> Result<T> {
         return Err(anyhow!("JSON file exceeds {} byte safety cap", MAX_JSON_FILE_BYTES));
     }
     let content = fs::read_to_string(path)?;
-    let parsed: T = serde_json::from_str(&content)?;
+    let parsed: T = serde_json::from_str(content.trim_start_matches('\u{feff}'))?;
     Ok(parsed)
 }
 
@@ -173,8 +170,13 @@ pub fn load_json_with_recovery<T: DeserializeOwned + Default>(path: &Path) -> Lo
             status: LoadStatus::Loaded,
         },
         Err(_) => {
-            // Preserve damaged file into a single `.corrupt.bak` (bounded: never grows unboundedly)
-            let _ = fs::copy(path, corrupt_backup_path(path));
+            // Preserve damaged file into a single `.corrupt.bak` only if within safety cap
+            if fs::metadata(path)
+                .map(|m| m.len() <= MAX_JSON_FILE_BYTES)
+                .unwrap_or(false)
+            {
+                let _ = fs::copy(path, corrupt_backup_path(path));
+            }
 
             // Attempt recovery from last valid `.bak`
             let bak = backup_path(path);
@@ -303,6 +305,122 @@ mod tests {
         let loaded = load_json_with_recovery::<DummyState>(&path);
         assert_eq!(loaded.status, LoadStatus::Loaded);
         assert!(!loaded.value.name.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_1000_sequential_writes_atomic_and_clean() {
+        let dir = unique_test_dir("seq1000");
+        let path = dir.join("history.json");
+        for i in 0..1000u32 {
+            let st = DummyState {
+                count: i,
+                name: format!("step_{}", i),
+            };
+            atomic_write_json(&path, &st, false).unwrap();
+        }
+        let loaded = load_json_with_recovery::<DummyState>(&path);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert_eq!(loaded.value.count, 999);
+        assert_eq!(loaded.value.name, "step_999");
+
+        let leftover_tmp = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftover_tmp, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_corrupted_main_does_not_overwrite_valid_backup_on_save() {
+        let dir = unique_test_dir("preserve_bak");
+        let path = dir.join("config.json");
+
+        let v1 = DummyState { count: 11, name: "good_v1".into() };
+        let v2 = DummyState { count: 22, name: "good_v2".into() };
+        atomic_write_json(&path, &v1, true).unwrap();
+        atomic_write_json(&path, &v2, true).unwrap(); // .bak now holds v1
+
+        // Corrupt main file
+        fs::write(&path, "{broken_json").unwrap();
+
+        // Saving a new valid state must NOT copy "{broken_json" over valid .bak
+        let v3 = DummyState { count: 33, name: "good_v3".into() };
+        atomic_write_json(&path, &v3, true).unwrap();
+
+        let bak_loaded = read_and_parse_bounded::<DummyState>(&backup_path(&path)).unwrap();
+        assert_eq!(bak_loaded, v1);
+
+        let main_loaded = load_json_with_recovery::<DummyState>(&path);
+        assert_eq!(main_loaded.status, LoadStatus::Loaded);
+        assert_eq!(main_loaded.value, v3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_both_main_and_backup_corrupted_resets_to_default() {
+        let dir = unique_test_dir("both_corrupt");
+        let path = dir.join("state.json");
+        fs::write(&path, "{bad_main").unwrap();
+        fs::write(backup_path(&path), "{bad_bak").unwrap();
+
+        let loaded = load_json_with_recovery::<DummyState>(&path);
+        assert_eq!(loaded.status, LoadStatus::ResetToDefault);
+        assert_eq!(loaded.value, DummyState::default());
+        assert!(corrupt_backup_path(&path).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_utf8_bom_json_loads_cleanly() {
+        let dir = unique_test_dir("utf8_bom");
+        let path = dir.join("config.json");
+        fs::write(&path, "\u{feff}{\"count\":77,\"name\":\"bom_ok\"}").unwrap();
+        let loaded = load_json_with_recovery::<DummyState>(&path);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert_eq!(loaded.value.count, 77);
+        assert_eq!(loaded.value.name, "bom_ok");
+        assert!(!corrupt_backup_path(&path).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_locked_file_preserves_original_and_cleans_tmp() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = unique_test_dir("win_locked");
+        let path = dir.join("locked.json");
+        let v1 = DummyState { count: 7, name: "original".into() };
+        atomic_write_json(&path, &v1, true).unwrap();
+
+        // Hold an exclusive lock (share_mode = 0) on the target file
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+
+        let v2 = DummyState { count: 8, name: "blocked".into() };
+        let res = atomic_write_json(&path, &v2, true);
+        assert!(res.is_err(), "Write to exclusively locked Windows file must fail cleanly");
+
+        drop(_lock);
+
+        // Original valid file must still be completely intact, and zero .tmp files left behind
+        let loaded = load_json_with_recovery::<DummyState>(&path);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert_eq!(loaded.value, v1);
+
+        let leftover_tmp = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftover_tmp, 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

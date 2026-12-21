@@ -71,9 +71,9 @@ pub fn render_quickview_pixmap(
         );
     } else {
         for q in quotas {
-            let w0 = q.windows.first();
+            let w0 = q.primary_5h_window();
             let p5 = w0.map(|w| w.remaining_percent);
-            let pwk = q.windows.get(1).map(|w| w.remaining_percent);
+            let pwk = q.weekly_window().map(|w| w.remaining_percent);
             let col = palette.level_color(QuotaLevel::from_remaining(p5));
 
             renderer.draw_provider_brand(

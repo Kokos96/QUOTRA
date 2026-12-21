@@ -223,7 +223,7 @@ fn render_terminal(
         renderer.draw_mono(pixmap, &st, cx + cw - stw, cy + 0.5 * s, 10.5 * s, st_col);
 
         // Line 2: 5H [████████░░] 73%  rst:2г 14хв
-        let w0 = q.windows.first();
+        let w0 = q.primary_5h_window();
         let c5 = palette.level_color(QuotaLevel::from_remaining(w0.map(|w| w.remaining_percent)));
         let line5 = format!(
             "5H {}  rst:{}",
@@ -233,7 +233,7 @@ fn render_terminal(
         renderer.draw_mono(pixmap, &line5, cx, cy + 19.0 * s, 11.2 * s, c5);
 
         // Line 3: WK [████░░░░░░] 42%  rst:3д 6г
-        let w1 = q.windows.get(1);
+        let w1 = q.weekly_window();
         let linew = format!(
             "WK {}  rst:{}",
             ascii_bar(w1.map(|w| w.remaining_percent)),
@@ -284,8 +284,8 @@ fn render_orbit(
         let rcy = y + 70.0 * s;
         let r_out = 30.0 * s;
         let r_in = 22.0 * s;
-        let w0 = q.windows.first();
-        let w1 = q.windows.get(1);
+        let w0 = q.primary_5h_window();
+        let w1 = q.weekly_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let pw = w1.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
@@ -344,8 +344,8 @@ fn render_instrument(
         fill_rounded_rect(pixmap, x, y, card_w, card_h, 7.0 * s, if hov { palette.hover } else { palette.surface });
         stroke_rounded_rect(pixmap, x, y, card_w, card_h, 7.0 * s, 1.2, palette.border);
 
-        let w0 = q.windows.first();
-        let w1 = q.windows.get(1);
+        let w0 = q.primary_5h_window();
+        let w1 = q.weekly_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -402,8 +402,8 @@ fn render_swiss(
             fill_rounded_rect(pixmap, pad, y, content_w, row_h, 2.0, palette.hover);
         }
 
-        let w0 = q.windows.first();
-        let w1 = q.windows.get(1);
+        let w0 = q.primary_5h_window();
+        let w1 = q.weekly_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -453,8 +453,8 @@ fn render_monolith(
         fill_rounded_rect(pixmap, pad, y, content_w, ch, 3.0 * s, if hov { palette.hover } else { palette.surface });
         stroke_rounded_rect(pixmap, pad, y, content_w, ch, 3.0 * s, 1.0, palette.border);
 
-        let w0 = q.windows.first();
-        let w1 = q.windows.get(1);
+        let w0 = q.primary_5h_window();
+        let w1 = q.weekly_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -509,8 +509,8 @@ fn render_dot(
 
         let cx = pad + 12.0 * s;
         let cw = content_w - 24.0 * s;
-        let w0 = q.windows.first();
-        let w1 = q.windows.get(1);
+        let w0 = q.primary_5h_window();
+        let w1 = q.weekly_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -556,7 +556,7 @@ fn render_horizon(
 
         let cx = pad + 12.0 * s;
         let cw = content_w - 24.0 * s;
-        let w0 = q.windows.first();
+        let w0 = q.primary_5h_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -613,8 +613,8 @@ fn render_dual_track(
         renderer.draw_provider_brand(pixmap, ProviderIcon::from_id(&q.id), cx + 8.0 * s, y + 18.0 * s, 16.0 * s, palette.text_primary);
         renderer.draw_text(pixmap, &q.provider_name, cx + 23.0 * s, y + 10.0 * s, 14.0 * s, palette.text_primary, true);
 
-        if let Some(w0) = q.windows.first() {
-            let w1 = q.windows.get(1);
+        if let Some(w0) = q.primary_5h_window() {
+            let w1 = q.weekly_window();
             let c5 = palette.level_color(QuotaLevel::from_remaining(Some(w0.remaining_percent)));
             let cw_col = palette.level_color(QuotaLevel::from_remaining(w1.map(|w| w.remaining_percent)));
 
@@ -625,12 +625,16 @@ fn render_dual_track(
             // Thick primary 5h track + micro-hairline weekly track directly beneath!
             let ty = y + 40.0 * s;
             fill_rounded_rect(pixmap, cx, ty, cw, 6.0 * s, 3.0 * s, palette.track_bg);
-            fill_rounded_rect(pixmap, cx, ty, (cw * (w0.remaining_percent / 100.0)).max(6.0 * s), 6.0 * s, 3.0 * s, c5);
+            if w0.remaining_percent > 0.0 {
+                fill_rounded_rect(pixmap, cx, ty, (cw * (w0.remaining_percent / 100.0)).max(6.0 * s), 6.0 * s, 3.0 * s, c5);
+            }
 
             if let Some(wk) = w1 {
                 let wy = ty + 8.5 * s;
                 fill_rounded_rect(pixmap, cx, wy, cw, 2.5 * s, 1.2 * s, palette.track_bg);
-                fill_rounded_rect(pixmap, cx, wy, (cw * (wk.remaining_percent / 100.0)).max(3.0 * s), 2.5 * s, 1.2 * s, cw_col);
+                if wk.remaining_percent > 0.0 {
+                    fill_rounded_rect(pixmap, cx, wy, (cw * (wk.remaining_percent / 100.0)).max(3.0 * s), 2.5 * s, 1.2 * s, cw_col);
+                }
             }
 
             let left = format!("Скидання: {}", short_reset(w0.reset_at));
@@ -640,6 +644,22 @@ fn render_dual_track(
                 let rw = renderer.measure_text(&right, 11.0 * s, false);
                 renderer.draw_text(pixmap, &right, cx + cw - rw, y + 65.0 * s, 11.0 * s, palette.text_secondary, false);
             }
+        } else if let Some(wk) = q.weekly_window() {
+            let cw_col = palette.level_color(QuotaLevel::from_remaining(Some(wk.remaining_percent)));
+            let pw = renderer.measure_text("—", 22.0 * s, true);
+            renderer.draw_text(pixmap, "—", cx + cw - pw, y + 8.0 * s, 22.0 * s, palette.text_muted, true);
+
+            let ty = y + 40.0 * s;
+            fill_rounded_rect(pixmap, cx, ty, cw, 6.0 * s, 3.0 * s, palette.track_bg);
+            let wy = ty + 8.5 * s;
+            fill_rounded_rect(pixmap, cx, wy, cw, 2.5 * s, 1.2 * s, palette.track_bg);
+            if wk.remaining_percent > 0.0 {
+                fill_rounded_rect(pixmap, cx, wy, (cw * (wk.remaining_percent / 100.0)).max(3.0 * s), 2.5 * s, 1.2 * s, cw_col);
+            }
+            renderer.draw_text(pixmap, "5г: —", cx, y + 65.0 * s, 11.0 * s, palette.text_muted, false);
+            let right = format!("Тиж · {:.0}%", wk.remaining_percent);
+            let rw = renderer.measure_text(&right, 11.0 * s, false);
+            renderer.draw_text(pixmap, &right, cx + cw - rw, y + 65.0 * s, 11.0 * s, palette.text_secondary, false);
         } else {
             let note = q.status_note.as_deref().unwrap_or("Дані недоступні");
             renderer.draw_text_ellipsis(pixmap, note, cx, y + 36.0 * s, cw, 11.5 * s, palette.text_muted, false);
@@ -674,8 +694,8 @@ fn render_bento(
 
     let cx = pad + 12.0 * s;
     let cw = content_w - 24.0 * s;
-    let w0 = hero.windows.first();
-    let w1 = hero.windows.get(1);
+    let w0 = hero.primary_5h_window();
+    let w1 = hero.weekly_window();
     let p5 = w0.map(|w| w.remaining_percent);
     let c5 = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -685,25 +705,28 @@ fn render_bento(
     let big = p5.map(|v| format!("{:.0}%", v)).unwrap_or_else(|| "—".into());
     renderer.draw_text(pixmap, &big, cx, y_start + 30.0 * s, 26.0 * s, palette.text_primary, true);
 
-    // Inline mini telemetry trend line on right of Hero
+    // Inline mini telemetry trend line on right of Hero (only when 5h quota is known; never fabricate 50%)
     let sx = cx + cw - 110.0 * s;
     let sy = y_start + 34.0 * s;
-    let cur = p5.unwrap_or(50.0);
-    let pts = [
-        (cur + 16.0).min(100.0),
-        (cur + 12.0).min(100.0),
-        (cur + 9.0).min(100.0),
-        (cur + 4.0).min(100.0),
-        cur,
-    ];
-    for i in 0..pts.len() - 1 {
-        let x1 = sx + i as f32 * 26.0 * s;
-        let y1 = sy + (1.0 - pts[i] / 100.0) * 26.0 * s;
-        let x2 = sx + (i + 1) as f32 * 26.0 * s;
-        let y2 = sy + (1.0 - pts[i + 1] / 100.0) * 26.0 * s;
-        stroke_line(pixmap, x1, y1, x2, y2, 1.8 * s, c5);
+    if let Some(cur) = p5 {
+        let pts = [
+            (cur + 16.0).min(100.0),
+            (cur + 12.0).min(100.0),
+            (cur + 9.0).min(100.0),
+            (cur + 4.0).min(100.0),
+            cur,
+        ];
+        for i in 0..pts.len() - 1 {
+            let x1 = sx + i as f32 * 26.0 * s;
+            let y1 = sy + (1.0 - pts[i] / 100.0) * 26.0 * s;
+            let x2 = sx + (i + 1) as f32 * 26.0 * s;
+            let y2 = sy + (1.0 - pts[i + 1] / 100.0) * 26.0 * s;
+            stroke_line(pixmap, x1, y1, x2, y2, 1.8 * s, c5);
+        }
+        fill_circle(pixmap, sx + 104.0 * s, sy + (1.0 - cur / 100.0) * 26.0 * s, 2.5 * s, c5);
+    } else {
+        stroke_line(pixmap, sx, sy + 18.0 * s, sx + 104.0 * s, sy + 18.0 * s, 1.5 * s, palette.track_bg);
     }
-    fill_circle(pixmap, sx + 104.0 * s, sy + (1.0 - cur / 100.0) * 26.0 * s, 2.5 * s, c5);
 
     render_styled_bar(pixmap, BarKind::Standard, cx, y_start + 68.0 * s, cw, p5.unwrap_or(0.0) / 100.0, c5, palette.track_bg, s);
     let foot_l = format!("5г · {}", short_reset(w0.and_then(|w| w.reset_at)));
@@ -728,7 +751,7 @@ fn render_bento(
         let ty = sub_y + (i / 2) as f32 * (th + gap);
         let act = FlyoutAction::OpenProvider(q.id.clone());
         let h2 = hover_action == Some(&act);
-        let qw0 = q.windows.first();
+        let qw0 = q.primary_5h_window();
         let qp5 = qw0.map(|w| w.remaining_percent);
         let qc = palette.level_color(QuotaLevel::from_remaining(qp5));
 
@@ -814,9 +837,9 @@ fn render_fluent_cards(
             fill_rounded_rect(pixmap, pad, y, content_w, ch, cap_r, if hovered { palette.hover } else { palette.surface });
             stroke_rounded_rect(pixmap, pad, y, content_w, ch, cap_r, 1.1, if hovered { palette.border } else { palette.border_subtle });
 
-            let w0 = q.windows.first();
+            let w0 = q.primary_5h_window();
             let p5 = w0.map(|w| w.remaining_percent);
-            let pwk = q.windows.get(1).map(|w| w.remaining_percent);
+            let pwk = q.weekly_window().map(|w| w.remaining_percent);
             let col = palette.level_color(QuotaLevel::from_remaining(p5));
 
             // Left circular icon badge
@@ -1058,9 +1081,9 @@ fn render_signal(
         fill_rounded_rect(pixmap, pad, y, content_w, ch, 10.0 * s, if hovered { palette.hover } else { palette.surface });
         stroke_rounded_rect(pixmap, pad, y, content_w, ch, 10.0 * s, 1.0, if hovered { palette.border } else { palette.border_subtle });
 
-        let w0 = q.windows.first();
+        let w0 = q.primary_5h_window();
         let p5 = w0.map(|w| w.remaining_percent);
-        let pwk = q.windows.get(1).map(|w| w.remaining_percent);
+        let pwk = q.weekly_window().map(|w| w.remaining_percent);
         let col = palette.level_color(QuotaLevel::from_remaining(p5));
 
         let cx = pad + 12.0 * s;
@@ -1073,51 +1096,56 @@ fn render_signal(
         let pw = renderer.measure_text(&ptxt, 16.5 * s, true);
         renderer.draw_text(pixmap, &ptxt, cx + cw - pw, y + 8.5 * s, 16.5 * s, col, true);
 
-        // Full-width filled area waveform
+        // Full-width filled area waveform (only when 5h quota is known; never fabricate 50%)
         let gx = cx;
         let gy = y + 34.0 * s;
         let gw = cw;
         let gh = 48.0 * s;
-        let cur = p5.unwrap_or(50.0);
-        let pts = [
-            (cur + 16.0).min(100.0),
-            (cur + 13.0).min(100.0),
-            (cur + 9.0).min(100.0),
-            (cur + 6.0).min(100.0),
-            (cur + 3.0).min(100.0),
-            cur,
-        ];
-        // Area polygon under curve
-        let mut pb = tiny_skia::PathBuilder::new();
-        pb.move_to(gx, gy + gh);
-        for (i, &val) in pts.iter().enumerate() {
-            let px = gx + (i as f32 / (pts.len() - 1) as f32) * gw;
-            let py = gy + gh - (val / 100.0).clamp(0.08, 0.95) * gh;
-            pb.line_to(px, py);
+        if let Some(cur) = p5 {
+            let pts = [
+                (cur + 16.0).min(100.0),
+                (cur + 13.0).min(100.0),
+                (cur + 9.0).min(100.0),
+                (cur + 6.0).min(100.0),
+                (cur + 3.0).min(100.0),
+                cur,
+            ];
+            // Area polygon under curve
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to(gx, gy + gh);
+            for (i, &val) in pts.iter().enumerate() {
+                let px = gx + (i as f32 / (pts.len() - 1) as f32) * gw;
+                let py = gy + gh - (val / 100.0).clamp(0.08, 0.95) * gh;
+                pb.line_to(px, py);
+            }
+            pb.line_to(gx + gw, gy + gh);
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = tiny_skia::Paint::default();
+                paint.set_color(Color::from_rgba(col.red(), col.green(), col.blue(), 0.16).unwrap_or(col));
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+            }
+            // Top waveform stroke + end dot
+            for i in 0..pts.len() - 1 {
+                let x1 = gx + (i as f32 / (pts.len() - 1) as f32) * gw;
+                let y1 = gy + gh - (pts[i] / 100.0).clamp(0.08, 0.95) * gh;
+                let x2 = gx + ((i + 1) as f32 / (pts.len() - 1) as f32) * gw;
+                let y2 = gy + gh - (pts[i + 1] / 100.0).clamp(0.08, 0.95) * gh;
+                stroke_line(pixmap, x1, y1, x2, y2, 2.0 * s, col);
+            }
+            let end_y = gy + gh - (cur / 100.0).clamp(0.08, 0.95) * gh;
+            fill_circle(pixmap, gx + gw, end_y, 3.0 * s, col);
+        } else {
+            stroke_line(pixmap, gx, gy + gh * 0.72, gx + gw, gy + gh * 0.72, 1.5 * s, palette.track_bg);
         }
-        pb.line_to(gx + gw, gy + gh);
-        pb.close();
-        if let Some(path) = pb.finish() {
-            let mut paint = tiny_skia::Paint::default();
-            paint.set_color(Color::from_rgba(col.red(), col.green(), col.blue(), 0.16).unwrap_or(col));
-            paint.anti_alias = true;
-            pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
-        }
-        // Top waveform stroke + end dot
-        for i in 0..pts.len() - 1 {
-            let x1 = gx + (i as f32 / (pts.len() - 1) as f32) * gw;
-            let y1 = gy + gh - (pts[i] / 100.0).clamp(0.08, 0.95) * gh;
-            let x2 = gx + ((i + 1) as f32 / (pts.len() - 1) as f32) * gw;
-            let y2 = gy + gh - (pts[i + 1] / 100.0).clamp(0.08, 0.95) * gh;
-            stroke_line(pixmap, x1, y1, x2, y2, 2.0 * s, col);
-        }
-        let end_y = gy + gh - (cur / 100.0).clamp(0.08, 0.95) * gh;
-        fill_circle(pixmap, gx + gw, end_y, 3.0 * s, col);
 
         // Bottom 3-column metrics: burn rate | weekly | reset
         let by = y + 90.0 * s;
-        let burn = ((100.0 - cur) / 5.0).max(0.0);
-        renderer.draw_text(pixmap, &format!("~{:.1}%/год", burn), cx, by, 10.5 * s, palette.text_muted, false);
+        let burn_txt = p5
+            .map(|cur| format!("~{:.1}%/год", ((100.0 - cur) / 5.0).max(0.0)))
+            .unwrap_or_else(|| "—".to_string());
+        renderer.draw_text(pixmap, &burn_txt, cx, by, 10.5 * s, palette.text_muted, false);
         if let Some(wk) = pwk {
             let wt = format!("Тиждень: {:.0}%", wk);
             let ww = renderer.measure_text(&wt, 10.5 * s, false);
@@ -1156,7 +1184,7 @@ fn render_modular(
         let ty = y_start;
         let act = FlyoutAction::OpenProvider(q.id.clone());
         let hov = hover_action == Some(&act);
-        let w0 = q.windows.first();
+        let w0 = q.primary_5h_window();
         let p5 = w0.map(|w| w.remaining_percent);
         let col = palette.level_color(QuotaLevel::from_remaining(p5));
 
@@ -1185,7 +1213,7 @@ fn render_modular(
     renderer.draw_text(pixmap, "Скидання", pad + 28.0 * s, y2 + 8.0 * s, 11.5 * s, palette.text_secondary, true);
     let mut ry = y2 + 30.0 * s;
     for q in quotas.iter().take(2) {
-        let rst = q.windows.first().map(|w| short_reset(w.reset_at)).unwrap_or_else(|| "—".into());
+        let rst = q.primary_5h_window().map(|w| short_reset(w.reset_at)).unwrap_or_else(|| "—".into());
         renderer.draw_text(pixmap, &q.short_name, pad + 10.0 * s, ry, 11.0 * s, palette.text_muted, true);
         let rw = renderer.measure_text(&rst, 11.5 * s, true);
         renderer.draw_text(pixmap, &rst, pad + cw - 10.0 * s - rw, ry, 11.5 * s, palette.text_primary, true);
@@ -1200,7 +1228,7 @@ fn render_modular(
     renderer.draw_text(pixmap, "Тижневі", x4 + 28.0 * s, y2 + 8.0 * s, 11.5 * s, palette.text_secondary, true);
     let mut wy = y2 + 30.0 * s;
     for q in quotas.iter().take(2) {
-        let wk = q.windows.get(1).map(|w| w.remaining_percent);
+        let wk = q.weekly_window().map(|w| w.remaining_percent);
         let wtxt = wk.map(|v| format!("{:.0}%", v)).unwrap_or_else(|| "—".into());
         let wcol = palette.level_color(QuotaLevel::from_remaining(wk));
         renderer.draw_text(pixmap, &q.short_name, x4 + 10.0 * s, wy, 11.0 * s, palette.text_muted, true);

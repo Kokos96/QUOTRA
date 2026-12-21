@@ -98,11 +98,17 @@ pub fn parse_releases_json(json: &str, current_version: &str) -> UpdateState {
 }
 
 fn parse_semver_parts(s: &str) -> Option<(u32, u32, u32)> {
-    let core = s.trim().trim_start_matches('v').split('-').next()?.trim();
+    let no_prefix = s.trim().trim_start_matches('v').trim();
+    // Strip build metadata (+build.1)
+    let core = no_prefix.split('+').next()?.trim();
+    // Reject prerelease suffixes (-rc.1, -beta.1) so they are never treated as stable releases
+    if core.contains('-') {
+        return None;
+    }
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next()?.parse::<u32>().ok()?;
     if parts.next().is_some() {
         return None;
     }
@@ -176,5 +182,33 @@ mod tests {
             UpdateState::Available("1.0.2".to_string())
         );
         assert_eq!(parse_releases_json("{bad json", "1.0.1"), UpdateState::Failed);
+    }
+
+    #[test]
+    fn test_semver_rejects_prerelease_and_bare_number_and_handles_build_metadata() {
+        // Prerelease suffix in tag_name must not be treated as stable even if prerelease=false
+        assert_eq!(
+            parse_releases_json(
+                r#"[{"tag_name":"v1.0.2-rc.1","draft":false,"prerelease":false}]"#,
+                "1.0.1"
+            ),
+            UpdateState::NoReleases
+        );
+        // Bare numeric tag like "2026" must be rejected as non-SemVer
+        assert_eq!(
+            parse_releases_json(
+                r#"[{"tag_name":"2026","draft":false,"prerelease":false}]"#,
+                "1.0.1"
+            ),
+            UpdateState::NoReleases
+        );
+        // Build metadata (+build.1) is stripped cleanly
+        assert_eq!(
+            parse_releases_json(
+                r#"[{"tag_name":"v1.0.2+build.42","draft":false,"prerelease":false}]"#,
+                "1.0.1"
+            ),
+            UpdateState::Available("1.0.2+build.42".to_string())
+        );
     }
 }

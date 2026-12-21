@@ -224,17 +224,28 @@ struct CmdOutput {
     stderr: String,
 }
 
-/// Runs `agy.exe` inside a headless Windows ConPTY (`CreatePseudoConsole`).
+/// Runs `agy.exe` inside a headless Windows ConPTY (`CreatePseudoConsole`) bound to a Job Object.
 /// ConPTY has NO GUI window at all, and all child console processes spawned by `agy.exe`
 /// (including `cmd.exe` and `conhost.exe`) inherit the virtual pseudo-console in memory,
 /// eliminating 1ms terminal flashes completely with 0% idle CPU and +0 MB idle RAM.
 #[cfg(windows)]
 fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
+    let cmd_line_str = format!("\"{}\" -p \"/usage\" --print-timeout 15s", bin.display());
+    run_conpty_command(&cmd_line_str, cwd, 18_000)
+}
+
+#[cfg(windows)]
+fn run_conpty_command(cmd_line_str: &str, cwd: &std::path::Path, timeout_ms: u32) -> Result<CmdOutput> {
     use std::ffi::c_void;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Console::{
         ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON,
+    };
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Pipes::CreatePipe;
     use windows::Win32::System::Threading::{
@@ -242,7 +253,7 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
         InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
         WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
         LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-        STARTUPINFOEXW,
+        STARTF_USESTDHANDLES, STARTUPINFOEXW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -325,12 +336,10 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
 
         let mut si_ex = STARTUPINFOEXW::default();
         si_ex.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        si_ex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si_ex.lpAttributeList = attr_list;
 
-        let mut cmd_line = wide(&format!(
-            "\"{}\" -p \"/usage\" --print-timeout 15s",
-            bin.display()
-        ));
+        let mut cmd_line = wide(cmd_line_str);
         let cwd_w = wide(&cwd.to_string_lossy());
         let mut pi = PROCESS_INFORMATION::default();
 
@@ -353,21 +362,44 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
             ClosePseudoConsole(hpcon);
             let _ = CloseHandle(pty_in_write);
             let _ = CloseHandle(pty_out_read);
-            return Err(anyhow!("CreateProcessW ConPTY agy failed: {}", e));
+            return Err(anyhow!("CreateProcessW ConPTY failed: {}", e));
+        }
+
+        // Attach child to a Job Object with KILL_ON_JOB_CLOSE so grandchildren cannot orphan
+        let hjob = CreateJobObjectW(None, PCWSTR::null()).ok();
+        if let Some(job) = hjob {
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let _ = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            let _ = AssignProcessToJobObject(job, pi.hProcess);
         }
 
         let out_raw = pty_out_read.0 as isize;
         let t_out = std::thread::spawn(move || read_pipe_all(out_raw));
 
-        let wait_res = WaitForSingleObject(pi.hProcess, 18_000);
-        if wait_res.0 != 0 {
+        let wait_res = WaitForSingleObject(pi.hProcess, timeout_ms);
+        let timed_out = wait_res.0 != 0;
+        if timed_out {
             let _ = TerminateProcess(pi.hProcess, 1);
+            let _ = WaitForSingleObject(pi.hProcess, 2_000);
         }
 
         let mut exit_code: u32 = 1;
-        let _ = GetExitCodeProcess(pi.hProcess, &mut exit_code);
+        if !timed_out {
+            let _ = GetExitCodeProcess(pi.hProcess, &mut exit_code);
+        }
         let _ = CloseHandle(pi.hProcess);
         let _ = CloseHandle(pi.hThread);
+
+        // Closing the job kills any surviving grandchildren immediately
+        if let Some(job) = hjob {
+            let _ = CloseHandle(job);
+        }
 
         // Closing the pseudo-console sends EOF to `pty_out_read` so `t_out` finishes immediately
         ClosePseudoConsole(hpcon);
@@ -377,7 +409,7 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
         let stdout = strip_ansi_codes(&raw_stdout);
 
         Ok(CmdOutput {
-            success: exit_code == 0,
+            success: !timed_out && exit_code == 0,
             stdout,
             stderr: String::new(),
         })
@@ -455,9 +487,16 @@ impl QuotaProvider for AntigravityProvider {
             match output {
                 Ok(out) if out.success => parse_agy_usage(&out.stdout),
                 Ok(out) => {
-                    let first_line = out.stderr.lines().next().unwrap_or("").trim();
-                    if first_line.to_lowercase().contains("authentication")
-                        || first_line.to_lowercase().contains("log in")
+                    // ConPTY on Windows merges stderr into stdout, so inspect both streams.
+                    let combined = if out.stderr.trim().is_empty() {
+                        &out.stdout
+                    } else {
+                        &out.stderr
+                    };
+                    let lower_all = combined.to_ascii_lowercase();
+                    if lower_all.contains("authentication")
+                        || lower_all.contains("log in")
+                        || lower_all.contains("unauthorized")
                     {
                         return Ok(QuotaInfo {
                             id: self.id().to_string(),
@@ -471,6 +510,11 @@ impl QuotaProvider for AntigravityProvider {
                             status_note: Some("Запустіть `agy` у терміналі для входу".to_string()),
                         });
                     }
+                    let first_line = combined
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("");
                     let safe_err = crate::privacy::sanitize_sensitive(first_line);
                     Err(anyhow!(
                         "{}",
@@ -540,5 +584,54 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
         assert_eq!(info.windows.len(), 1);
         assert_eq!(info.windows[0].id, "gemini_weekly");
         assert!(info.primary_5h_window().is_none()); // Weekly is NOT substituted for missing 5h
+        assert!(info.weekly_window().is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_conpty_mock_child_lifecycle_and_512k_cap() {
+        let cwd = std::env::temp_dir();
+
+        // 1. Successful execution
+        let ok = run_conpty_command("cmd.exe /c echo QUOTRA_MOCK_OK", &cwd, 8_000).unwrap();
+        assert!(ok.success, "expected success, got stdout={:?}", ok.stdout);
+        assert!(ok.stdout.contains("QUOTRA_MOCK_OK"));
+
+        // 2. Empty output
+        let empty = run_conpty_command("cmd.exe /c rem", &cwd, 8_000).unwrap();
+        assert!(empty.success);
+        assert!(parse_agy_usage(&empty.stdout).is_err());
+
+        // 3. Non-zero exit / crash with merged stderr/stdout auth message
+        let crash = run_conpty_command(
+            "cmd.exe /c echo Authentication required 1>&2 & exit /b 2",
+            &cwd,
+            8_000,
+        )
+        .unwrap();
+        assert!(!crash.success);
+        assert!(crash.stdout.to_ascii_lowercase().contains("authentication"));
+
+        // 4. Output exceeding 512 KiB must be capped cleanly without deadlocking child pipe
+        let big = run_conpty_command(
+            "powershell.exe -NoProfile -Command \"[Console]::Out.Write('A' * 620000)\"",
+            &cwd,
+            15_000,
+        )
+        .unwrap();
+        assert!(big.success, "large stdout child should exit cleanly without pipe deadlock");
+        assert!(big.stdout.len() <= 512 * 1024);
+        assert!(big.stdout.len() > 100 * 1024);
+
+        // 5. Timeout on hanging child must terminate quickly via TerminateProcess + Job Object
+        let t0 = std::time::Instant::now();
+        let hung = run_conpty_command("cmd.exe /c ping -n 20 127.0.0.1 >nul", &cwd, 600).unwrap();
+        let elapsed = t0.elapsed();
+        assert!(!hung.success);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "timeout cleanup took too long: {:?}",
+            elapsed
+        );
     }
 }

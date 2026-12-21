@@ -188,6 +188,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn is_portable() -> bool {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                return parent.join("quotra.portable").exists();
+            }
+        }
+        false
+    }
+
     pub fn data_dir() -> Option<PathBuf> {
         // Portable mode: if `quotra.portable` exists next to quotra.exe, store config/cache/history locally!
         if let Ok(exe) = std::env::current_exe() {
