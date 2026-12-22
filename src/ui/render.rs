@@ -137,6 +137,11 @@ pub struct Renderer {
     icon_claude: DecodedImage,
 }
 
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Renderer {
     pub fn new() -> Self {
         let regular = load_system_font(&[
@@ -345,7 +350,10 @@ impl Renderer {
             .sum()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+    )]
     pub fn draw_serif(
         &self,
         pixmap: &mut Pixmap,
@@ -479,7 +487,10 @@ impl Renderer {
         true
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+    )]
     pub fn draw_ui_icon(
         &self,
         pixmap: &mut Pixmap,
@@ -576,6 +587,10 @@ impl Renderer {
         width
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+    )]
     pub fn draw_text(
         &self,
         pixmap: &mut Pixmap,
@@ -708,6 +723,10 @@ impl Renderer {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+    )]
     pub fn draw_text_clean(
         &self,
         pixmap: &mut Pixmap,
@@ -771,6 +790,10 @@ impl Renderer {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+    )]
     pub fn draw_text_ellipsis(
         &self,
         pixmap: &mut Pixmap,
@@ -954,6 +977,10 @@ pub fn fill_rounded_rect(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+)]
 pub fn stroke_rounded_rect(
     pixmap: &mut Pixmap,
     x: f32,
@@ -1018,7 +1045,10 @@ pub fn stroke_line(
 }
 
 /// Draws a smooth circular arc (for Orbit dual rings & Instrument semicircular gauges).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+)]
 pub fn stroke_arc_ring(
     pixmap: &mut Pixmap,
     cx: f32,
@@ -1070,7 +1100,10 @@ pub fn draw_vector_icon(
 }
 
 /// Draws crisp style-adapted 24x24 designer vector UI icons for every StylePreset.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+)]
 pub fn draw_vector_icon_styled(
     pixmap: &mut Pixmap,
     icon: VectorIcon,
@@ -1223,9 +1256,9 @@ pub fn draw_vector_icon_styled(
             IconStyle::Graphite | IconStyle::Terminal => {
                 // Crisp architectural hexagon nut with center hole
                 let mut hex = [(0.0_f32, 0.0_f32); 6];
-                for i in 0..6 {
+                for (i, point) in hex.iter_mut().enumerate() {
                     let a = (i as f32) * (PI / 3.0) - PI / 6.0;
-                    hex[i] = (12.0 + 8.0 * a.cos(), 12.0 + 8.0 * a.sin());
+                    *point = (12.0 + 8.0 * a.cos(), 12.0 + 8.0 * a.sin());
                 }
                 stroke_poly(pixmap, &hex, true);
                 if let Some(c) = PathBuilder::from_circle(cx, cy, size * (2.7 / 24.0)) {
@@ -1547,12 +1580,42 @@ pub fn update_layered_window_from_pixmap_alpha(
         return;
     }
 
+    // The private DC owns the selection, never the original stock bitmap.
+    struct Surface {
+        dc: HDC,
+        bitmap: Option<windows::Win32::Graphics::Gdi::HBITMAP>,
+        previous: Option<windows::Win32::Graphics::Gdi::HGDIOBJ>,
+    }
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            // SAFETY: this guard uniquely owns the compatible DC and optional DIB.
+            // Destroy the DC before deleting the bitmap even if restoration failed.
+            unsafe {
+                if let Some(previous) = self.previous {
+                    SelectObject(self.dc, previous);
+                }
+                let _ = DeleteDC(self.dc);
+                if let Some(bitmap) = self.bitmap {
+                    let _ = DeleteObject(bitmap);
+                }
+            }
+        }
+    }
+
+    // SAFETY: the UI thread lends hwnd for this call. A top-down 32-bit DIB
+    // has exactly four bytes per pixel and no row padding. Its exclusive CPU
+    // slice ends before GDI uses the bitmap. All pointers stay within this call.
     unsafe {
         let hdc_mem = CreateCompatibleDC(HDC::default());
         if hdc_mem.is_invalid() {
             return;
         }
 
+        let mut surface = Surface {
+            dc: hdc_mem,
+            bitmap: None,
+            previous: None,
+        };
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -1568,14 +1631,22 @@ pub fn update_layered_window_from_pixmap_alpha(
 
         let mut bits: *mut c_void = std::ptr::null_mut();
         let Ok(hbmp) = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
-            let _ = DeleteDC(hdc_mem);
             return;
         };
 
-        if !bits.is_null() {
+        surface.bitmap = Some(hbmp);
+        if bits.is_null() {
+            return;
+        }
+        {
             let src = pixmap.data();
             let dst = std::slice::from_raw_parts_mut(bits as *mut u8, src.len());
-            for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+            for (s, d) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<4>().0)
+            {
                 d[0] = s[2];
                 d[1] = s[1];
                 d[2] = s[0];
@@ -1584,6 +1655,10 @@ pub fn update_layered_window_from_pixmap_alpha(
         }
 
         let old = SelectObject(hdc_mem, hbmp);
+        if old.is_invalid() {
+            return;
+        }
+        surface.previous = Some(old);
         let pt_dst = POINT { x, y };
         let size = SIZE { cx: w, cy: h };
         let pt_src = POINT { x: 0, y: 0 };
@@ -1605,9 +1680,5 @@ pub fn update_layered_window_from_pixmap_alpha(
             Some(&blend),
             ULW_ALPHA,
         );
-
-        SelectObject(hdc_mem, old);
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(hdc_mem);
     }
 }

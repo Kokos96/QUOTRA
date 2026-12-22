@@ -1,15 +1,15 @@
 pub mod antigravity;
 pub mod codex;
 
-use crate::ui::theme::QuotaLevel;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AvailabilityStatus {
+    #[default]
     Loading,
     Connected,
     Disconnected,
@@ -20,12 +20,6 @@ pub enum AvailabilityStatus {
     RateLimited,
     Error,
     Exhausted,
-}
-
-impl Default for AvailabilityStatus {
-    fn default() -> Self {
-        Self::Loading
-    }
 }
 
 impl AvailabilityStatus {
@@ -89,6 +83,11 @@ pub struct QuotaInfo {
 }
 
 impl QuotaInfo {
+    pub fn fresh_primary(&self) -> Option<f32> {
+        self.primary_remaining()
+            .filter(|_| self.status.has_fresh_data())
+    }
+
     pub fn matches_scope(&self, scope: Option<&str>) -> bool {
         self.id != "codex" || (scope.is_some() && self.account_scope.as_deref() == scope)
     }
@@ -141,4 +140,95 @@ pub trait QuotaProvider: Send + Sync {
     fn name(&self) -> &str;
     fn data_source(&self) -> &str;
     fn fetch_quota(&self) -> Pin<Box<dyn Future<Output = Result<QuotaInfo>> + Send + '_>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotaLevel {
+    Normal,   // 26..=100%
+    Warning,  // 11..=25%
+    Critical, // 0..=10%
+    Unknown,  // None
+}
+
+impl QuotaLevel {
+    pub fn from_remaining(pct: Option<f32>) -> Self {
+        match pct {
+            None => Self::Unknown,
+            Some(v) if v <= 10.0 => Self::Critical,
+            Some(v) if v <= 25.0 => Self::Warning,
+            Some(_) => Self::Normal,
+        }
+    }
+}
+
+pub fn find_critical_alert(quotas: &[QuotaInfo]) -> Option<(&QuotaInfo, &QuotaWindow)> {
+    quotas
+        .iter()
+        .filter_map(|q| {
+            q.most_critical_window().and_then(|w| {
+                if QuotaLevel::from_remaining(Some(w.remaining_percent)) == QuotaLevel::Critical {
+                    Some((q, w))
+                } else {
+                    None
+                }
+            })
+        })
+        .min_by(|(_, a), (_, b)| {
+            a.remaining_percent
+                .partial_cmp(&b.remaining_percent)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+}
+
+/// Taskbar uses five-hour windows exclusively. A stale tie still needs a marker.
+pub fn lowest_primary(quotas: &[QuotaInfo]) -> Option<(f32, bool)> {
+    let min = quotas
+        .iter()
+        .filter_map(QuotaInfo::primary_remaining)
+        .reduce(f32::min)?;
+    let stale = quotas
+        .iter()
+        .any(|q| !q.status.has_fresh_data() && q.primary_remaining() == Some(min));
+    Some((min, stale))
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    #[test]
+    fn weekly_alert_never_substitutes_for_taskbar_and_stale_ties_stay_visible() {
+        let mut q = QuotaInfo {
+            account_scope: None,
+            id: "example".into(),
+            short_name: String::new(),
+            provider_name: String::new(),
+            plan: None,
+            last_updated: Utc::now(),
+            data_source: String::new(),
+            status: AvailabilityStatus::Connected,
+            status_note: None,
+            windows: vec![QuotaWindow {
+                id: "weekly".into(),
+                label: String::new(),
+                remaining_percent: 0.0,
+                used_percent: 100.0,
+                reset_at: None,
+            }],
+        };
+        assert_eq!(lowest_primary(std::slice::from_ref(&q)), None);
+        assert!(find_critical_alert(std::slice::from_ref(&q)).is_some());
+        q.windows.push(QuotaWindow {
+            id: "primary".into(),
+            label: String::new(),
+            remaining_percent: 52.0,
+            used_percent: 48.0,
+            reset_at: None,
+        });
+        assert_eq!(q.fresh_primary(), Some(52.0));
+        let mut stale = q.clone();
+        stale.status = AvailabilityStatus::Stale;
+        assert_eq!(stale.fresh_primary(), None);
+        assert_eq!(lowest_primary(&[q, stale]), Some((52.0, true)));
+    }
 }

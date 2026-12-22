@@ -27,6 +27,10 @@ pub enum PillInteraction {
     Active,
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+)]
 fn draw_styled_tb_text(
     renderer: &Renderer,
     pixmap: &mut Pixmap,
@@ -158,7 +162,10 @@ pub fn measure_pill_width_dip(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Immediate-mode painting keeps geometry, appearance and interaction inputs explicit"
+)]
 pub fn render_taskbar_pixmap(
     renderer: &Renderer,
     quotas: &[QuotaInfo],
@@ -699,27 +706,13 @@ fn format_provider_pct(q: &QuotaInfo) -> String {
 }
 
 fn overall_level(quotas: &[QuotaInfo]) -> QuotaLevel {
-    let min_pct = quotas
-        .iter()
-        .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
-        .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
-    QuotaLevel::from_remaining(min_pct)
+    QuotaLevel::from_remaining(crate::providers::lowest_primary(quotas).map(|(pct, _)| pct))
 }
 
 fn build_compact_text(quotas: &[QuotaInfo]) -> String {
-    let min_pct = quotas
-        .iter()
-        .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
-        .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
-    match min_pct {
-        Some(v)
-            if quotas
-                .iter()
-                .any(|q| !q.status.has_fresh_data() && q.primary_remaining() == Some(v)) =>
-        {
-            format!("~{v:.0}%")
-        }
-        Some(v) => format!("{:.0}%", v),
+    match crate::providers::lowest_primary(quotas) {
+        Some((v, true)) => format!("~{v:.0}%"),
+        Some((v, false)) => format!("{v:.0}%"),
         None => "—".to_string(),
     }
 }
@@ -748,6 +741,7 @@ pub mod win {
     }
 
     pub fn is_fullscreen_active() -> bool {
+        // SAFETY: Shell query takes no pointers or owned handles.
         unsafe {
             if let Ok(state) = SHQueryUserNotificationState() {
                 return state == QUNS_BUSY
@@ -759,6 +753,7 @@ pub mod win {
     }
 
     pub fn compute_anchor(desired_w_dip: f32, x_offset: i32) -> Option<TaskbarAnchor> {
+        // SAFETY: The shell owns the HWNDs. NUL-terminated buffers outlive each call.
         unsafe {
             let tray_cls = wide("Shell_TrayWnd");
             let tray_hwnd = FindWindowW(PCWSTR(tray_cls.as_ptr()), PCWSTR::null()).ok()?;
@@ -849,6 +844,7 @@ pub mod win {
         anchor: TaskbarAnchor,
         pixmap: Option<tiny_skia::Pixmap>,
     ) {
+        // SAFETY: The UI thread lends its window for presentation only.
         unsafe {
             if !anchor.visible {
                 let _ = ShowWindow(hwnd, SW_HIDE);

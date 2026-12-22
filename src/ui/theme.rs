@@ -1,22 +1,18 @@
 use serde::{Deserialize, Serialize};
 use tiny_skia::Color;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
+    #[default]
     System,
     Dark,
     Light,
 }
 
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::System
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum StylePreset {
     Pure,
+    #[default]
     Fluent,
     Liquid,
     Graphite,
@@ -40,12 +36,6 @@ pub enum StylePreset {
     #[serde(alias = "Pro")]
     QuotraPro,
     QuotraX,
-}
-
-impl Default for StylePreset {
-    fn default() -> Self {
-        Self::Fluent
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,60 +169,22 @@ impl StylePreset {
             _ => BarKind::Standard,
         }
     }
-
-    pub fn next(&self) -> Self {
-        let idx = Self::ALL.iter().position(|x| x == self).unwrap_or(1);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuotaLevel {
-    Normal,   // 26..=100%
-    Warning,  // 11..=25%
-    Critical, // 0..=10%
-    Unknown,  // None
-}
-
-impl QuotaLevel {
-    pub fn from_remaining(pct: Option<f32>) -> Self {
-        match pct {
-            None => Self::Unknown,
-            Some(v) if v <= 10.0 => Self::Critical,
-            Some(v) if v <= 25.0 => Self::Warning,
-            Some(_) => Self::Normal,
-        }
-    }
-
-    pub fn label_uk(&self) -> &'static str {
-        match self {
-            Self::Normal => "Норма",
-            Self::Warning => "Низький",
-            Self::Critical => "Критично",
-            Self::Unknown => "Невідомо",
-        }
-    }
-}
+pub use crate::providers::QuotaLevel;
 
 /// Centralized spacing tokens (logical px)
-#[allow(dead_code)]
 pub mod space {
-    pub const XS: f32 = 4.0;
     pub const SM: f32 = 8.0;
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
-    pub const XL: f32 = 20.0;
-    pub const XXL: f32 = 24.0;
 }
 
 /// Centralized corner radius tokens (logical px)
-#[allow(dead_code)]
 pub mod radius {
     pub const XS: f32 = 4.0;
     pub const SM: f32 = 6.0;
     pub const MD: f32 = 8.0;
-    pub const LG: f32 = 12.0;
-    pub const XL: f32 = 16.0;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -241,7 +193,6 @@ pub struct ThemePalette {
     pub bg: Color,
     pub surface: Color,
     pub hover: Color,
-    pub pressed: Color,
     pub border: Color,
     pub border_subtle: Color,
     pub text_primary: Color,
@@ -264,7 +215,6 @@ impl ThemePalette {
             bg: Color::from_rgba8(0x18, 0x1A, 0x1D, 250),
             surface: Color::from_rgba8(0x22, 0x25, 0x29, 255),
             hover: Color::from_rgba8(0x2B, 0x2E, 0x33, 255),
-            pressed: Color::from_rgba8(0x32, 0x36, 0x3C, 255),
             border: Color::from_rgba8(0x36, 0x3A, 0x40, 255),
             border_subtle: Color::from_rgba8(0x2C, 0x30, 0x36, 255),
             text_primary: Color::from_rgba8(0xF4, 0xF3, 0xF0, 255),
@@ -287,7 +237,6 @@ impl ThemePalette {
             bg: Color::from_rgba8(0xF4, 0xF4, 0xF2, 252),
             surface: Color::from_rgba8(0xFF, 0xFF, 0xFF, 255),
             hover: Color::from_rgba8(0xE8, 0xE9, 0xE7, 255),
-            pressed: Color::from_rgba8(0xDC, 0xDE, 0xE0, 255),
             border: Color::from_rgba8(0xD8, 0xDA, 0xDD, 255),
             border_subtle: Color::from_rgba8(0xE5, 0xE7, 0xEA, 255),
             text_primary: Color::from_rgba8(0x25, 0x28, 0x2C, 255),
@@ -302,10 +251,6 @@ impl ThemePalette {
             badge_bg: Color::from_rgba8(0xEE, 0xF0, 0xF2, 255),
             accent_bg: Color::from_rgba8(0xDC, 0xF0, 0xE4, 255),
         }
-    }
-
-    pub fn resolve(mode: ThemeMode) -> Self {
-        Self::resolve_preset(mode, StylePreset::Fluent)
     }
 
     pub fn resolve_preset(mode: ThemeMode, preset: StylePreset) -> Self {
@@ -588,6 +533,7 @@ fn read_personalize_dword(value_name: &str) -> Option<u32> {
         .collect();
     let val: Vec<u16> = format!("{}\0", value_name).encode_utf16().collect();
 
+    // SAFETY: value buffers and UTF-16 names live through the synchronous registry query.
     unsafe {
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(
