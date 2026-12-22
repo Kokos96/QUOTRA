@@ -6,4 +6,3 @@
 - Only one process can own Ctrl+Shift+Q. Registration failure leaves the displayed toggle off. Windows autostart is a shared per-user setting. Portable mode does not isolate the registry or Downloads.
 - Some Win32 rendering, shell and persistence failures still lack user-facing diagnostics. A blocked backup rotation can prevent saving a new primary. The updater checks the first ten releases and groups HTTP 403 and 429 together.
 - MP-003 inherits repository-wide rustfmt differences and Clippy findings in UI, config and providers. No warning suppressions were added during takeover.
-- README identifies MIT but the repository lacks a standalone LICENSE. Confirm the intended license text and attribution before distribution.
