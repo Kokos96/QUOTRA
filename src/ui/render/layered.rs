@@ -5,8 +5,8 @@ pub fn update_layered_window_from_pixmap(
     pixmap: &Pixmap,
     x: i32,
     y: i32,
-) {
-    update_layered_window_from_pixmap_alpha(hwnd, pixmap, x, y, 255);
+) -> bool {
+    update_layered_window_from_pixmap_alpha(hwnd, pixmap, x, y, 255)
 }
 
 pub fn update_layered_window_from_pixmap_alpha(
@@ -15,7 +15,7 @@ pub fn update_layered_window_from_pixmap_alpha(
     x: i32,
     y: i32,
     alpha: u8,
-) {
+) -> bool {
     use std::ffi::c_void;
     use windows::Win32::Foundation::{POINT, SIZE};
     use windows::Win32::Graphics::Gdi::{
@@ -27,7 +27,7 @@ pub fn update_layered_window_from_pixmap_alpha(
     let w = pixmap.width() as i32;
     let h = pixmap.height() as i32;
     if w <= 0 || h <= 0 {
-        return;
+        return false;
     }
 
     // The private DC owns the selection, never the original stock bitmap.
@@ -58,7 +58,7 @@ pub fn update_layered_window_from_pixmap_alpha(
     unsafe {
         let hdc_mem = CreateCompatibleDC(HDC::default());
         if hdc_mem.is_invalid() {
-            return;
+            return false;
         }
 
         let mut surface = Surface {
@@ -81,12 +81,12 @@ pub fn update_layered_window_from_pixmap_alpha(
 
         let mut bits: *mut c_void = std::ptr::null_mut();
         let Ok(hbmp) = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
-            return;
+            return false;
         };
 
         surface.bitmap = Some(hbmp);
         if bits.is_null() {
-            return;
+            return false;
         }
         {
             let src = pixmap.data();
@@ -106,7 +106,7 @@ pub fn update_layered_window_from_pixmap_alpha(
 
         let old = SelectObject(hdc_mem, hbmp);
         if old.is_invalid() {
-            return;
+            return false;
         }
         surface.previous = Some(old);
         let pt_dst = POINT { x, y };
@@ -119,7 +119,7 @@ pub fn update_layered_window_from_pixmap_alpha(
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
 
-        let _ = UpdateLayeredWindow(
+        UpdateLayeredWindow(
             hwnd,
             HDC::default(),
             Some(&pt_dst),
@@ -129,6 +129,7 @@ pub fn update_layered_window_from_pixmap_alpha(
             windows::Win32::Foundation::COLORREF(0),
             Some(&blend),
             ULW_ALPHA,
-        );
+        )
+        .is_ok()
     }
 }

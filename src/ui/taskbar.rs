@@ -726,37 +726,124 @@ pub mod win {
     use crate::ui::theme::system_taskbar_uses_light_theme;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::UI::HiDpi::GetDpiForWindow;
-    use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-        QUNS_RUNNING_D3D_FULL_SCREEN,
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
     };
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, FindWindowW, GetWindowRect, IsWindowVisible, SetWindowPos, ShowWindow,
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+        FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow,
+        GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOP,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
     };
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
+    fn tray_window() -> Option<HWND> {
+        // SAFETY: borrowed shell window, static class name.
+        unsafe { FindWindowW(windows::core::w!("Shell_TrayWnd"), PCWSTR::null()).ok() }
     }
 
-    pub fn is_fullscreen_active() -> bool {
-        // SAFETY: Shell query takes no pointers or owned handles.
+    fn fullscreen(tray: HWND, monitor: RECT) -> bool {
+        // Notification suppression is global and may outlive an Alt+Tab.
+        // Only a foreground surface covering this taskbar's monitor matters.
+        // SAFETY: all handles are borrowed and the buffers are local.
         unsafe {
-            if let Ok(state) = SHQueryUserNotificationState() {
-                return state == QUNS_BUSY
-                    || state == QUNS_RUNNING_D3D_FULL_SCREEN
-                    || state == QUNS_PRESENTATION_MODE;
+            let fg = GetForegroundWindow();
+            let mut r = RECT::default();
+            if fg.is_invalid()
+                || fg == tray
+                || fg == GetShellWindow()
+                || IsIconic(fg).as_bool()
+                || GetWindowRect(fg, &mut r).is_err()
+                || r.left > monitor.left
+                || r.top > monitor.top
+                || r.right < monitor.right
+                || r.bottom < monitor.bottom
+            {
+                return false;
+            }
+            let mut name = [0; 64];
+            let n = GetClassNameW(fg, &mut name) as usize;
+            ![
+                "Progman",
+                "WorkerW",
+                "Shell_TrayWnd",
+                "Shell_SecondaryTrayWnd",
+            ]
+            .iter()
+            .any(|class| name[..n].iter().copied().eq(class.encode_utf16()))
+        }
+    }
+
+    pub fn hide_pill(hwnd: HWND) {
+        // SAFETY: the owning UI thread supplies the widget, never the shell.
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
             }
         }
-        false
+    }
+
+    // Repair the existing layered surface without drawing or taking activation.
+    pub fn reconcile(hwnd: HWND, anchor: TaskbarAnchor) {
+        if !anchor.visible {
+            hide_pill(hwnd);
+            return;
+        }
+        let Some(tray) = tray_window() else {
+            hide_pill(hwnd);
+            return;
+        };
+        // SAFETY: no application state is borrowed across window dispatch.
+        // The bounded walk tolerates concurrent shell destruction/reordering.
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok()
+                && (r.left, r.top, r.right - r.left, r.bottom - r.top)
+                    != (anchor.x, anchor.y, anchor.width, anchor.height)
+            {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    anchor.x,
+                    anchor.y,
+                    anchor.width,
+                    anchor.height,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+            // Only move when Explorer is actually above us. Insert immediately
+            // above the tray, preserving other applications above the tray.
+            let mut cursor = hwnd;
+            for _ in 0..128 {
+                let Ok(prev) = GetWindow(cursor, GW_HWNDPREV) else {
+                    break;
+                };
+                if prev == tray {
+                    let after = GetWindow(tray, GW_HWNDPREV).unwrap_or(HWND_TOP);
+                    if after != hwnd {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            after,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                    break;
+                }
+                cursor = prev;
+            }
+        }
     }
 
     pub fn compute_anchor(desired_w_dip: f32, x_offset: i32) -> Option<TaskbarAnchor> {
         // SAFETY: The shell owns the HWNDs. NUL-terminated buffers outlive each call.
         unsafe {
-            let tray_cls = wide("Shell_TrayWnd");
-            let tray_hwnd = FindWindowW(PCWSTR(tray_cls.as_ptr()), PCWSTR::null()).ok()?;
+            let tray_hwnd = tray_window()?;
             if !IsWindowVisible(tray_hwnd).as_bool() {
                 return None;
             }
@@ -764,18 +851,30 @@ pub mod win {
             let mut tray_rect = RECT::default();
             GetWindowRect(tray_hwnd, &mut tray_rect).ok()?;
             let tray_h = tray_rect.bottom - tray_rect.top;
-            if tray_h <= 10 {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let monitor = MonitorFromWindow(tray_hwnd, MONITOR_DEFAULTTONULL);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+            let bounds = info.rcMonitor;
+            if tray_h <= 10
+                || tray_rect.bottom > bounds.bottom
+                || tray_rect.top < bounds.top
+                || tray_h > tray_rect.right - tray_rect.left
+            {
                 return None;
             }
 
             let dpi = GetDpiForWindow(tray_hwnd);
             let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
 
-            let notify_cls = wide("TrayNotifyWnd");
             let notify_hwnd = FindWindowExW(
                 tray_hwnd,
                 HWND::default(),
-                PCWSTR(notify_cls.as_ptr()),
+                windows::core::w!("TrayNotifyWnd"),
                 PCWSTR::null(),
             )
             .ok();
@@ -793,8 +892,12 @@ pub mod win {
 
             let w = (desired_w_dip * scale).round() as i32;
             let h = ((tray_h as f32) - (8.0 * scale)).max(28.0 * scale).round() as i32;
+            if w > tray_rect.right - tray_rect.left || h > tray_h {
+                return None;
+            }
             let x = right_edge - w - (4.0 * scale).round() as i32
-                + (x_offset as f32 * scale).round() as i32;
+                + (x_offset.clamp(-200, 200) as f32 * scale).round() as i32;
+            let x = x.clamp(tray_rect.left, tray_rect.right - w);
             let y = tray_rect.top + (tray_h - h) / 2;
 
             Some(TaskbarAnchor {
@@ -804,7 +907,7 @@ pub mod win {
                 height: h,
                 taskbar_top: tray_rect.top,
                 dpi_scale: scale,
-                visible: !is_fullscreen_active(),
+                visible: !fullscreen(tray_hwnd, bounds),
             })
         }
     }
@@ -860,26 +963,16 @@ pub mod win {
         hwnd: HWND,
         anchor: TaskbarAnchor,
         pixmap: Option<tiny_skia::Pixmap>,
-    ) {
-        // SAFETY: The UI thread lends its window for presentation only.
-        unsafe {
-            if !anchor.visible {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                return;
-            }
-            if let Some(pm) = pixmap {
-                update_layered_window_from_pixmap(hwnd, &pm, anchor.x, anchor.y);
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
+    ) -> bool {
+        if anchor.visible {
+            let Some(pm) = pixmap else {
+                return false;
+            };
+            if !update_layered_window_from_pixmap(hwnd, &pm, anchor.x, anchor.y) {
+                return false;
             }
         }
+        reconcile(hwnd, anchor);
+        true
     }
 }

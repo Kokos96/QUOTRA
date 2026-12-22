@@ -19,6 +19,15 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
     if defer_if_busy(hwnd, msg, wparam, lparam) {
         return LRESULT(0);
     }
+    if matches!(
+        msg,
+        windows::Win32::UI::WindowsAndMessaging::WM_DISPLAYCHANGE
+            | windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED
+    ) {
+        // Query fresh shell geometry after the synchronous transition. Never queue the borrowed DPI RECT.
+        let _ = PostMessageW(hwnd, WM_TIMER, WPARAM(TIMER_SYNC_ID), LPARAM(0));
+        return LRESULT(0);
+    }
     let tb_created = APP.with(|c| {
         c.try_borrow()
             .ok()

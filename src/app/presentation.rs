@@ -92,12 +92,18 @@ pub(super) fn sync_pill() {
     let previous = APP.with(|cell| {
         let b = cell.try_borrow().ok()?;
         let app = b.as_ref()?;
-        Some((app.last_anchor?, app.pill_metrics?, app.config.x_offset))
+        Some((
+            app.last_anchor?,
+            app.pill_metrics?,
+            app.config.x_offset,
+            app.pill_hwnd,
+        ))
     });
-    if let Some((anchor, (width, light), offset)) = previous {
+    if let Some((anchor, (width, light), offset, hwnd)) = previous {
         if crate::ui::taskbar::win::compute_anchor(width, offset) == Some(anchor)
             && (!anchor.visible || crate::ui::theme::system_taskbar_uses_light_theme() == light)
         {
+            crate::ui::taskbar::win::reconcile(hwnd, anchor);
             return;
         }
     }
@@ -116,7 +122,17 @@ pub(super) fn redraw_pill() {
         let config = app.config.clone();
         app.pill_metrics = None;
         drop(borrow);
-        let frame = prepare_taskbar_pill(&renderer, &snapshot, &config, interaction)?;
+        let Some(frame) = prepare_taskbar_pill(&renderer, &snapshot, &config, interaction) else {
+            let hwnd = cell.try_borrow_mut().ok().and_then(|mut b| {
+                let app = b.as_mut()?;
+                app.last_anchor = None;
+                Some(app.pill_hwnd)
+            });
+            if let Some(hwnd) = hwnd {
+                crate::ui::taskbar::win::hide_pill(hwnd);
+            }
+            return None;
+        };
         let mut state = cell.try_borrow_mut().ok()?;
         let app = state.as_mut()?;
         app.last_anchor = Some(frame.anchor);
@@ -125,7 +141,15 @@ pub(super) fn redraw_pill() {
     });
 
     if let Some((hwnd, anchor, pixmap)) = prepared {
-        apply_taskbar_pill(hwnd, anchor, pixmap);
+        if !apply_taskbar_pill(hwnd, anchor, pixmap) {
+            APP.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(app) = b.as_mut() {
+                        app.pill_metrics = None;
+                    }
+                }
+            });
+        }
     }
 }
 
