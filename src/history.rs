@@ -19,6 +19,60 @@ pub struct UsageHistory {
     pub samples: Vec<HistorySample>,
 }
 
+/// Concurrent edits are coalesced by the current writer. Neither snapshot readers
+/// nor a user clearing history have to wait for a disk operation.
+pub struct HistoryStore {
+    data: std::sync::RwLock<UsageHistory>,
+    // Guarded by data's write lock. Cell would prevent sharing between threads.
+    writing: std::sync::atomic::AtomicBool,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+impl HistoryStore {
+    pub fn new(history: UsageHistory) -> Self {
+        Self {
+            data: std::sync::RwLock::new(history),
+            writing: false.into(),
+            dirty: false.into(),
+        }
+    }
+
+    pub fn read(&self) -> std::sync::LockResult<std::sync::RwLockReadGuard<'_, UsageHistory>> {
+        self.data.read()
+    }
+
+    fn update_with(
+        &self,
+        change: impl FnOnce(&mut UsageHistory),
+        mut persist: impl FnMut(&UsageHistory) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let lock = || {
+            self.data
+                .write()
+                .map_err(|_| anyhow::anyhow!("History lock poisoned"))
+        };
+        let mut snapshot = {
+            let mut data = lock()?;
+            change(&mut data);
+            if self.writing.swap(true, Relaxed) {
+                self.dirty.store(true, Relaxed);
+                return Ok(());
+            }
+            data.clone()
+        };
+        loop {
+            let result = persist(&snapshot);
+            let data = lock()?;
+            if !self.dirty.swap(false, Relaxed) {
+                self.writing.store(false, Relaxed);
+                return result;
+            }
+            snapshot.clone_from(&data);
+        }
+    }
+}
+
 impl UsageHistory {
     pub fn load() -> Self {
         let Some(dir) = AppConfig::data_dir() else {
@@ -28,11 +82,12 @@ impl UsageHistory {
         crate::storage::load_json_with_recovery::<UsageHistory>(&path).value
     }
 
-    pub fn save(&self) {
-        if let Some(dir) = AppConfig::data_dir() {
-            let path = dir.join("history.json");
-            let _ = crate::storage::atomic_write_json(&path, self, false);
-        }
+    pub fn update(store: &HistoryStore, change: impl FnOnce(&mut Self)) -> anyhow::Result<()> {
+        store.update_with(change, |snapshot| {
+            let dir = AppConfig::data_dir()
+                .ok_or_else(|| anyhow::anyhow!("History directory unavailable"))?;
+            crate::storage::atomic_write_json(&dir.join("history.json"), snapshot, false)
+        })
     }
 
     pub fn record_snapshot(&mut self, quotas: &[QuotaInfo]) {
@@ -85,7 +140,6 @@ impl UsageHistory {
 
     pub fn clear(&mut self) {
         self.samples.clear();
-        self.save();
     }
 
     pub fn export_csv(&self, scope: Option<&str>) -> Option<std::path::PathBuf> {
@@ -181,6 +235,39 @@ impl UsageHistory {
 mod tests {
     use super::*;
     use crate::providers::{AvailabilityStatus, QuotaWindow};
+
+    #[test]
+    fn clear_during_save_persists_the_latest_snapshot_without_reentering_disk_io() {
+        let store = HistoryStore::new(UsageHistory::default());
+        let mut saved = Vec::new();
+        store
+            .update_with(
+                |h| {
+                    h.samples.push(HistorySample {
+                        provider_id: "fake".into(),
+                        window_id: "primary".into(),
+                        account_scope: None,
+                        recorded_at: Utc::now(),
+                        remaining_percent: 30.0,
+                        reset_at: None,
+                    })
+                },
+                |snapshot| {
+                    assert!(store.data.try_write().is_ok());
+                    saved.push(snapshot.samples.len());
+                    if saved.len() == 1 {
+                        store.update_with(UsageHistory::clear, |_| panic!("overlapping write"))?;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(saved, [1, 0]);
+        assert!(store
+            .update_with(UsageHistory::clear, |_| anyhow::bail!("disk unavailable"))
+            .is_err());
+        store.update_with(UsageHistory::clear, |_| Ok(())).unwrap();
+    }
 
     #[test]
     fn test_history_records_and_prunes() {

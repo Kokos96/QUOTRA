@@ -175,13 +175,30 @@ impl NotificationEngine {
 }
 
 #[cfg(windows)]
+const TOAST_ID: u32 = 9001;
+
+#[cfg(windows)]
+pub fn remove_windows_toast(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
+    let nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TOAST_ID,
+        ..Default::default()
+    };
+    // SAFETY: the window is borrowed during teardown, and the shell copies nid.
+    // An absent icon (e.g. after Explorer restart) needs no cleanup.
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+}
+
+#[cfg(windows)]
 pub fn show_windows_toast(hwnd: windows::Win32::Foundation::HWND, toast: &PendingToast) {
     use windows::Win32::UI::Shell::{
         Shell_NotifyIconW, NIF_INFO, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_MODIFY,
         NOTIFYICONDATAW,
     };
-
-    static TRAY_ADDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     fn write_utf16(dst: &mut [u16], s: &str) {
         let mut i = 0;
@@ -197,27 +214,31 @@ pub fn show_windows_toast(hwnd: windows::Win32::Foundation::HWND, toast: &Pendin
         }
     }
 
-    unsafe {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
-            uID: 9001,
-            uFlags: NIF_INFO | NIF_TIP,
-            dwInfoFlags: if toast.is_warning {
-                NIIF_WARNING
-            } else {
-                NIIF_INFO
-            },
-            ..Default::default()
-        };
-        write_utf16(&mut nid.szTip, "QUOTRA");
-        write_utf16(&mut nid.szInfoTitle, &toast.title);
-        write_utf16(&mut nid.szInfo, &toast.body);
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TOAST_ID,
+        uFlags: NIF_INFO | NIF_TIP,
+        dwInfoFlags: if toast.is_warning {
+            NIIF_WARNING
+        } else {
+            NIIF_INFO
+        },
+        ..Default::default()
+    };
+    write_utf16(&mut nid.szTip, "QUOTRA");
+    write_utf16(&mut nid.szInfoTitle, &toast.title);
+    write_utf16(&mut nid.szInfo, &toast.body);
 
-        if !TRAY_ADDED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    // SAFETY: the live owner window is borrowed, and all notification text
+    // resides in bounded NUL-terminated arrays for the duration of the calls.
+    // Let the shell tell us whether the icon survived an Explorer restart.
+    unsafe {
+        if !Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool()
+            && Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
+        {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 }
 

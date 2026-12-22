@@ -251,8 +251,8 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             APP.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
                     if let Some(app) = b.as_mut() {
-                        if let Ok(mut h) = app.history.write() {
-                            h.clear();
+                        if UsageHistory::update(&app.history, UsageHistory::clear).is_err() {
+                            eprintln!("History clear failed");
                         }
                     }
                 }
@@ -346,6 +346,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
                             .history
                             .read()
                             .ok()
+                            .map(|h| h.clone())
                             .and_then(|h| h.export_csv(CodexProvider::current_scope().as_deref()))
                             .is_some();
                         if ok {

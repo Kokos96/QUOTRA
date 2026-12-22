@@ -5,6 +5,7 @@ use chrono::{DateTime, Datelike, Utc};
 use directories::BaseDirs;
 use std::path::PathBuf;
 
+#[derive(Default)]
 pub struct AntigravityProvider;
 
 impl AntigravityProvider {
@@ -237,7 +238,7 @@ struct CmdOutput {
 
 /// Attach the CLI to ConPTY. A child that explicitly creates its own window may still show it.
 #[cfg(windows)]
-fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
+fn run_agy_hidden(bin: &std::path::Path, cwd: &std::path::Path) -> Result<CmdOutput> {
     let cmd_line_str = format!("\"{}\" -p \"/usage\" --print-timeout 15s", bin.display());
     run_conpty_command(&cmd_line_str, cwd, 18_000)
 }
@@ -274,7 +275,7 @@ fn run_conpty_command(
         .collect();
     env_pairs.push(("CI".to_string(), "true".to_string()));
     env_pairs.push(("NO_COLOR".to_string(), "1".to_string()));
-    env_pairs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    env_pairs.sort_by_key(|a| a.0.to_lowercase());
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in env_pairs {
         env_block.extend(format!("{}={}", k, v).encode_utf16());
@@ -282,6 +283,9 @@ fn run_conpty_command(
     }
     env_block.push(0);
 
+    // SAFETY: command, environment, job array and attribute storage remain live
+    // through CreateProcessW. Pipe ownership transfers to the reader only on
+    // successful launch. The owned job drops before joining that reader.
     unsafe {
         // Attach at process creation so even the first grandchild is in the job.
         let job = windows::core::Owned::new(CreateJobObjectW(None, PCWSTR::null())?);
@@ -445,6 +449,7 @@ fn read_pipe_all(handle_raw: isize) -> String {
     let h = HANDLE(handle_raw as *mut c_void);
     let mut acc = Vec::new();
     let mut buf = [0u8; 4096];
+    // SAFETY: this thread owns the pipe read end and closes it after draining.
     unsafe {
         loop {
             let mut read: u32 = 0;
@@ -462,7 +467,7 @@ fn read_pipe_all(handle_raw: isize) -> String {
 }
 
 #[cfg(not(windows))]
-fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
+fn run_agy_hidden(bin: &std::path::Path, cwd: &std::path::Path) -> Result<CmdOutput> {
     let out = std::process::Command::new(bin)
         .args(["-p", "/usage", "--print-timeout", "15s"])
         .current_dir(cwd)
@@ -624,6 +629,7 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
             .unwrap()
             .parse::<u32>()
             .unwrap();
+        // SAFETY: only a successful OpenProcess result is transferred to Owned.
         unsafe {
             match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
                 Ok(handle) => {

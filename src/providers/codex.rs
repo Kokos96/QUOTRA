@@ -18,6 +18,11 @@ fn account_scope(id: &str) -> Option<String> {
     Some(hash.as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+impl Default for CodexProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl CodexProvider {
     pub fn current_scope() -> Option<String> {
         let (_, id) = Self::read_credentials().ok()?;

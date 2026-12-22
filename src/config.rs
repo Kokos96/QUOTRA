@@ -5,18 +5,13 @@ use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DisplayMode {
     Minimal,
+    #[default]
     Compact,
     #[serde(alias = "Multi")]
     Detailed,
-}
-
-impl Default for DisplayMode {
-    fn default() -> Self {
-        Self::Compact
-    }
 }
 
 impl DisplayMode {
@@ -260,14 +255,21 @@ impl AppConfig {
             return Self::default();
         };
         let path = dir.join("config.json");
+        Self::load_from(&path, is_autostart_enabled())
+    }
+
+    // v1 is the unversioned 1.0.1 wire format. Keep aliases and absent-field
+    // defaults in serde. Introduce a versioned reader here before adding v2.
+    // Recovery and startup normalization never write back the loaded file.
+    fn load_from(path: &std::path::Path, autostart: bool) -> Self {
         let existed = path.exists();
-        let outcome = crate::storage::load_json_with_recovery::<AppConfig>(&path);
+        let outcome = crate::storage::load_json_with_recovery::<AppConfig>(path);
         let mut cfg = outcome.value;
-        if existed {
+        if existed || outcome.status == crate::storage::LoadStatus::RecoveredFromBackup {
             // Existing users upgrading shouldn't be forced through first-run onboarding
             cfg.onboarding_done = true;
         }
-        cfg.autostart = is_autostart_enabled();
+        cfg.autostart = autostart;
         cfg
     }
 
@@ -322,10 +324,6 @@ impl AppConfig {
             ThemeMode::Light => ThemeMode::System,
         };
     }
-
-    pub fn cycle_style_preset(&mut self) {
-        self.style_preset = self.style_preset.next();
-    }
 }
 
 #[cfg(windows)]
@@ -341,6 +339,8 @@ pub fn set_autostart(enable: bool) -> bool {
         .collect();
     let value_name: Vec<u16> = "QUOTRA\0".encode_utf16().collect();
 
+    // SAFETY: UTF-16 buffers outlive the calls. HKCU is borrowed, only
+    // the successfully opened subkey is closed, once, after its last use.
     unsafe {
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(
@@ -388,6 +388,8 @@ pub fn is_autostart_enabled() -> bool {
         .collect();
     let value_name: Vec<u16> = "QUOTRA\0".encode_utf16().collect();
 
+    // SAFETY: UTF-16 buffers outlive the calls. HKCU is borrowed, only
+    // the successfully opened subkey is closed, once, after its last use.
     unsafe {
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(
@@ -421,6 +423,36 @@ pub fn is_autostart_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v101_recovery_and_reset_preserve_machine_preferences() {
+        let dir = std::env::temp_dir().join(format!(
+            "quotra-v101-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let fixture = r#"{"display_mode":"Detailed","style_preset":"Fluent","theme_mode":"Dark","panel_opacity":88,"history_enabled":false,"autostart":false,"x_offset":-8,"refresh_interval_secs":300,"unknown_future_flag":true}"#;
+        std::fs::write(&path, fixture).unwrap();
+        let loaded = AppConfig::load_from(&path, true);
+        assert_eq!(loaded.display_mode, DisplayMode::Detailed);
+        assert_eq!(loaded.theme_mode, ThemeMode::Dark);
+        assert_eq!(loaded.panel_opacity, 88);
+        assert!(!loaded.history_enabled);
+        assert!(loaded.autostart && loaded.onboarding_done && loaded.hotkey_enabled);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), fixture);
+        std::fs::rename(&path, dir.join("config.json.bak")).unwrap();
+        let mut recovered = AppConfig::load_from(&path, true);
+        assert_eq!(recovered.x_offset, -8);
+        assert!(recovered.onboarding_done);
+        assert!(!path.exists());
+        recovered.reset_to_defaults();
+        assert!(recovered.autostart && recovered.onboarding_done && recovered.history_enabled);
+        assert_eq!(recovered.refresh_interval_secs, default_refresh_secs());
+        assert_eq!(recovered.x_offset, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn test_config_backward_compat_multi_alias() {

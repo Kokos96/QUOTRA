@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn spawn_poller(
     pill_hwnd_raw: isize,
     quotas: Arc<RwLock<Vec<QuotaInfo>>>,
-    history: Arc<RwLock<UsageHistory>>,
+    history: Arc<crate::history::HistoryStore>,
     refresh_notify: Arc<Notify>,
     refresh_interval: Arc<AtomicU64>,
     history_enabled: Arc<AtomicBool>,
@@ -69,11 +69,10 @@ pub(super) fn spawn_poller(
                 }
 
                 AppConfig::save_cache(&results);
-                if history_enabled.load(Ordering::Relaxed) {
-                    if let Ok(mut h) = history.write() {
-                        h.record_snapshot(&results);
-                        h.save();
-                    }
+                if history_enabled.load(Ordering::Relaxed)
+                    && UsageHistory::update(&history, |h| h.record_snapshot(&results)).is_err()
+                {
+                    eprintln!("History persistence failed");
                 }
                 if let Ok(mut guard) = quotas.write() {
                     *guard = results;

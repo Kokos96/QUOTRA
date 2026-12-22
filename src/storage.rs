@@ -117,6 +117,7 @@ fn atomic_replace_file(src: &Path, dst: &Path) -> Result<()> {
 
     let mut last_err = None;
     for attempt in 0..4 {
+        // SAFETY: both strings are NUL terminated and live for the entire call.
         let res = unsafe { MoveFileExW(PCWSTR(src_w.as_ptr()), PCWSTR(dst_w.as_ptr()), flags) };
         match res {
             Ok(()) => return Ok(()),

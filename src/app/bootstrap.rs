@@ -133,7 +133,7 @@ pub(crate) fn run() {
             cached.retain(|q| q.matches_scope(scope.as_deref()));
         }
         let quotas = Arc::new(RwLock::new(cached.clone()));
-        let history = Arc::new(RwLock::new(UsageHistory::load()));
+        let history = Arc::new(crate::history::HistoryStore::new(UsageHistory::load()));
         let update_state = Arc::new(RwLock::new(UpdateState::Idle));
         let refresh_notify = Arc::new(Notify::new());
         let refresh_interval = Arc::new(AtomicU64::new(config.refresh_interval_secs));

@@ -201,6 +201,7 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::notifications::remove_windows_toast(hwnd);
             let _ = KillTimer(hwnd, TIMER_SYNC_ID);
             let _ = KillTimer(hwnd, TIMER_ANIM_ID);
             let _ = KillTimer(hwnd, TIMER_HOVER_ID);
