@@ -153,7 +153,8 @@ fn redact_kv_word(word: &str) -> Option<String> {
 }
 
 fn looks_like_jwt(word: &str) -> bool {
-    let cleaned = word.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '{' | '}'));
+    let cleaned =
+        word.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '{' | '}'));
     if !cleaned.starts_with("eyJ") || cleaned.len() < 30 {
         return false;
     }
@@ -161,7 +162,8 @@ fn looks_like_jwt(word: &str) -> bool {
 }
 
 fn looks_like_api_key(word: &str) -> bool {
-    let cleaned = word.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '{' | '}'));
+    let cleaned =
+        word.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '{' | '}'));
     if cleaned.len() < 20 {
         return false;
     }
@@ -220,7 +222,9 @@ mod tests {
         assert!(!s4.contains("super_secret_123"));
         assert!(s4.contains("[REDACTED]"));
 
-        let s5 = sanitize_sensitive("x-api-key: key_987654321 github_pat_11AAAAAA0000000000000000 token=abc123xyz");
+        let s5 = sanitize_sensitive(
+            "x-api-key: key_987654321 github_pat_11AAAAAA0000000000000000 token=abc123xyz",
+        );
         assert!(!s5.contains("key_987654321"));
         assert!(!s5.contains("github_pat_11AAAAAA"));
         assert!(!s5.contains("abc123xyz"));

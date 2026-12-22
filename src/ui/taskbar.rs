@@ -94,7 +94,11 @@ pub fn measure_pill_width_dip(
             let mut w = 10.0;
             for (idx, q) in quotas.iter().enumerate() {
                 if idx > 0 {
-                    w += if preset == StylePreset::Capsule { 8.0 } else { 12.0 };
+                    w += if preset == StylePreset::Capsule {
+                        8.0
+                    } else {
+                        12.0
+                    };
                 }
                 let pct_txt = format_provider_pct(q);
                 match preset {
@@ -103,22 +107,49 @@ pub fn measure_pill_width_dip(
                         w += measure_styled_tb_text(renderer, preset, &chunk, font_size);
                     }
                     StylePreset::Dot => {
-                        w += 16.0 + 4.0 + 30.0 + 5.0 + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
+                        w += 16.0
+                            + 4.0
+                            + 30.0
+                            + 5.0
+                            + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                     }
                     StylePreset::Orbit | StylePreset::QuotraX => {
-                        w += 16.0 + 4.0 + 15.0 + 4.0 + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
+                        w += 16.0
+                            + 4.0
+                            + 15.0
+                            + 4.0
+                            + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                     }
                     StylePreset::Signal | StylePreset::QuotraPro => {
-                        w += 16.0 + 4.0 + 15.0 + 4.5 + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
+                        w += 16.0
+                            + 4.0
+                            + 15.0
+                            + 4.5
+                            + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                     }
                     StylePreset::Capsule => {
-                        w += 8.0 + 17.0 + 5.0 + measure_styled_tb_text(renderer, preset, &pct_txt, font_size) + 8.0;
+                        w += 8.0
+                            + 17.0
+                            + 5.0
+                            + measure_styled_tb_text(renderer, preset, &pct_txt, font_size)
+                            + 8.0;
                     }
                     StylePreset::Instrument => {
-                        w += 7.0 + 4.5 + measure_styled_tb_text(renderer, preset, &format!("{} {}", q.short_name, pct_txt), font_size);
+                        w += 7.0
+                            + 4.5
+                            + measure_styled_tb_text(
+                                renderer,
+                                preset,
+                                &format!("{} {}", q.short_name, pct_txt),
+                                font_size,
+                            );
                     }
                     _ => {
-                        w += 6.0 + 4.5 + 17.0 + 5.0 + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
+                        w += 6.0
+                            + 4.5
+                            + 17.0
+                            + 5.0
+                            + measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                     }
                 }
             }
@@ -143,7 +174,11 @@ pub fn render_taskbar_pixmap(
     let wf = width as f32;
     let hf = height as f32;
     let palette = ThemePalette::resolve_preset(
-        if light_taskbar { ThemeMode::Light } else { ThemeMode::Dark },
+        if light_taskbar {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        },
         preset,
     );
 
@@ -151,38 +186,67 @@ pub fn render_taskbar_pixmap(
         StylePreset::Swiss | StylePreset::Monolith => 1.5 * s,
         StylePreset::Terminal | StylePreset::Hud => 3.0 * s,
         StylePreset::Instrument | StylePreset::Paper => 5.0 * s,
-        StylePreset::Island | StylePreset::Capsule | StylePreset::Orbit | StylePreset::QuotraX => (hf * 0.48).min(18.0 * s),
+        StylePreset::Island | StylePreset::Capsule | StylePreset::Orbit | StylePreset::QuotraX => {
+            (hf * 0.48).min(18.0 * s)
+        }
         _ => 6.0 * s,
     };
 
     // Style-aware taskbar pill surface
     let (bg_color, border_color) = match preset {
         StylePreset::Island => (
-            if light_taskbar { Color::from_rgba8(0xEC, 0xEE, 0xF2, 235) } else { Color::from_rgba8(0x0B, 0x0C, 0x0F, 240) },
+            if light_taskbar {
+                Color::from_rgba8(0xEC, 0xEE, 0xF2, 235)
+            } else {
+                Color::from_rgba8(0x0B, 0x0C, 0x0F, 240)
+            },
             Some(palette.border),
         ),
         StylePreset::Hud => (
-            if light_taskbar { Color::from_rgba8(0xF1, 0xF6, 0xF9, 220) } else { Color::from_rgba8(0x0D, 0x13, 0x19, 225) },
-            Some(if interaction == PillInteraction::Idle { palette.border } else { palette.success }),
+            if light_taskbar {
+                Color::from_rgba8(0xF1, 0xF6, 0xF9, 220)
+            } else {
+                Color::from_rgba8(0x0D, 0x13, 0x19, 225)
+            },
+            Some(if interaction == PillInteraction::Idle {
+                palette.border
+            } else {
+                palette.success
+            }),
         ),
-        StylePreset::Capsule => (
-            Color::from_rgba8(0, 0, 0, 1),
-            None,
-        ),
+        StylePreset::Capsule => (Color::from_rgba8(0, 0, 0, 1), None),
         _ => {
             if light_taskbar {
                 match interaction {
                     PillInteraction::Idle => (Color::from_rgba8(0, 0, 0, 2), None),
-                    PillInteraction::Hovered => (Color::from_rgba8(0, 0, 0, 14), Some(Color::from_rgba8(0, 0, 0, 18))),
-                    PillInteraction::Pressed => (Color::from_rgba8(0, 0, 0, 24), Some(Color::from_rgba8(0, 0, 0, 24))),
-                    PillInteraction::Active => (Color::from_rgba8(0, 0, 0, 20), Some(Color::from_rgba8(0, 0, 0, 26))),
+                    PillInteraction::Hovered => (
+                        Color::from_rgba8(0, 0, 0, 14),
+                        Some(Color::from_rgba8(0, 0, 0, 18)),
+                    ),
+                    PillInteraction::Pressed => (
+                        Color::from_rgba8(0, 0, 0, 24),
+                        Some(Color::from_rgba8(0, 0, 0, 24)),
+                    ),
+                    PillInteraction::Active => (
+                        Color::from_rgba8(0, 0, 0, 20),
+                        Some(Color::from_rgba8(0, 0, 0, 26)),
+                    ),
                 }
             } else {
                 match interaction {
                     PillInteraction::Idle => (Color::from_rgba8(255, 255, 255, 2), None),
-                    PillInteraction::Hovered => (Color::from_rgba8(255, 255, 255, 16), Some(Color::from_rgba8(255, 255, 255, 20))),
-                    PillInteraction::Pressed => (Color::from_rgba8(255, 255, 255, 10), Some(Color::from_rgba8(255, 255, 255, 16))),
-                    PillInteraction::Active => (Color::from_rgba8(255, 255, 255, 24), Some(Color::from_rgba8(255, 255, 255, 28))),
+                    PillInteraction::Hovered => (
+                        Color::from_rgba8(255, 255, 255, 16),
+                        Some(Color::from_rgba8(255, 255, 255, 20)),
+                    ),
+                    PillInteraction::Pressed => (
+                        Color::from_rgba8(255, 255, 255, 10),
+                        Some(Color::from_rgba8(255, 255, 255, 16)),
+                    ),
+                    PillInteraction::Active => (
+                        Color::from_rgba8(255, 255, 255, 24),
+                        Some(Color::from_rgba8(255, 255, 255, 28)),
+                    ),
                 }
             }
         }
@@ -194,7 +258,15 @@ pub fn render_taskbar_pixmap(
     }
     if matches!(preset, StylePreset::Signature | StylePreset::QuotraOne) {
         let lvl_col = palette.level_color(overall_level(quotas));
-        stroke_line(&mut pixmap, 8.0 * s, hf - 2.0, wf - 8.0 * s, hf - 2.0, 1.6 * s, lvl_col);
+        stroke_line(
+            &mut pixmap,
+            8.0 * s,
+            hf - 2.0,
+            wf - 8.0 * s,
+            hf - 2.0,
+            1.6 * s,
+            lvl_col,
+        );
     }
 
     let use_white_logo = !light_taskbar;
@@ -223,21 +295,54 @@ pub fn render_taskbar_pixmap(
             match preset {
                 StylePreset::Terminal | StylePreset::Hud => {
                     let text = format!("[{}]", build_compact_text(quotas));
-                    draw_styled_tb_text(renderer, &mut pixmap, preset, &text, cx, text_y, font_size, col);
+                    draw_styled_tb_text(
+                        renderer,
+                        &mut pixmap,
+                        preset,
+                        &text,
+                        cx,
+                        text_y,
+                        font_size,
+                        col,
+                    );
                     return Some(pixmap);
                 }
                 StylePreset::Dot => {
                     let filled = (frac * 5.0).round() as usize;
                     for i in 0..5 {
                         let dc = if i < filled { col } else { palette.track_bg };
-                        fill_circle(&mut pixmap, cx + i as f32 * 6.0 * s + 2.5 * s, hf * 0.5, 2.2 * s, dc);
+                        fill_circle(
+                            &mut pixmap,
+                            cx + i as f32 * 6.0 * s + 2.5 * s,
+                            hf * 0.5,
+                            2.2 * s,
+                            dc,
+                        );
                     }
                     cx += 34.0 * s;
                 }
                 StylePreset::Orbit | StylePreset::QuotraX => {
-                    stroke_arc_ring(&mut pixmap, cx + 7.0 * s, hf * 0.5, 6.0 * s, 2.1 * s, 0.0, 2.0 * PI, palette.track_bg);
+                    stroke_arc_ring(
+                        &mut pixmap,
+                        cx + 7.0 * s,
+                        hf * 0.5,
+                        6.0 * s,
+                        2.1 * s,
+                        0.0,
+                        2.0 * PI,
+                        palette.track_bg,
+                    );
                     if frac > 0.01 {
-                        stroke_arc_ring(&mut pixmap, cx + 7.0 * s, hf * 0.5, 6.0 * s, 2.1 * s, -PI * 0.5, 2.0 * PI * frac, col);
+                        stroke_arc_ring(
+                            &mut pixmap,
+                            cx + 7.0 * s,
+                            hf * 0.5,
+                            6.0 * s,
+                            2.1 * s,
+                            -PI * 0.5,
+                            2.0 * PI * frac,
+                            col,
+                        );
                     }
                     cx += 18.0 * s;
                 }
@@ -246,7 +351,15 @@ pub fn render_taskbar_pixmap(
                         let bh = (4.0 + b as f32 * 2.8) * s;
                         let active = (min_pct.unwrap_or(0.0)) >= (b as f32 * 25.0 + 10.0);
                         let bc = if active { col } else { palette.track_bg };
-                        fill_rounded_rect(&mut pixmap, cx + b as f32 * 3.8 * s, hf * 0.5 + 6.5 * s - bh, 2.4 * s, bh, 1.0, bc);
+                        fill_rounded_rect(
+                            &mut pixmap,
+                            cx + b as f32 * 3.8 * s,
+                            hf * 0.5 + 6.5 * s - bh,
+                            2.4 * s,
+                            bh,
+                            1.0,
+                            bc,
+                        );
                     }
                     cx += 18.0 * s;
                 }
@@ -263,13 +376,31 @@ pub fn render_taskbar_pixmap(
                 QuotaLevel::Warning => palette.warning,
                 _ => palette.text_primary,
             };
-            draw_styled_tb_text(renderer, &mut pixmap, preset, &text, cx, text_y, font_size, txt_col);
+            draw_styled_tb_text(
+                renderer,
+                &mut pixmap,
+                preset,
+                &text,
+                cx,
+                text_y,
+                font_size,
+                txt_col,
+            );
         }
         DisplayMode::Detailed => {
             let mut cx = 10.0 * s;
 
             if quotas.is_empty() {
-                draw_styled_tb_text(renderer, &mut pixmap, preset, "—", cx, text_y, font_size, palette.text_muted);
+                draw_styled_tb_text(
+                    renderer,
+                    &mut pixmap,
+                    preset,
+                    "—",
+                    cx,
+                    text_y,
+                    font_size,
+                    palette.text_muted,
+                );
             } else {
                 for (idx, q) in quotas.iter().enumerate() {
                     if idx > 0 {
@@ -281,7 +412,15 @@ pub fn render_taskbar_pixmap(
                             } else {
                                 Color::from_rgba8(255, 255, 255, 110)
                             };
-                            fill_rounded_rect(&mut pixmap, cx + 5.0 * s, hf * 0.24, 1.6 * s, hf * 0.52, 0.5, bar_col);
+                            fill_rounded_rect(
+                                &mut pixmap,
+                                cx + 5.0 * s,
+                                hf * 0.24,
+                                1.6 * s,
+                                hf * 0.52,
+                                0.5,
+                                bar_col,
+                            );
                             cx += 12.0 * s;
                         } else {
                             let div_color = if light_taskbar {
@@ -289,7 +428,15 @@ pub fn render_taskbar_pixmap(
                             } else {
                                 Color::from_rgba8(255, 255, 255, 38)
                             };
-                            fill_rounded_rect(&mut pixmap, cx + 5.0 * s, hf * 0.25, 1.0 * s, hf * 0.50, 0.5, div_color);
+                            fill_rounded_rect(
+                                &mut pixmap,
+                                cx + 5.0 * s,
+                                hf * 0.25,
+                                1.0 * s,
+                                hf * 0.50,
+                                0.5,
+                                div_color,
+                            );
                             cx += 12.0 * s;
                         }
                     }
@@ -312,47 +459,140 @@ pub fn render_taskbar_pixmap(
                     match preset {
                         StylePreset::Terminal => {
                             let chunk = format!("{}:{}", q.short_name, pct_txt);
-                            let c = if level == QuotaLevel::Normal { palette.text_primary } else { txt_col };
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &chunk, cx, text_y, font_size, c);
+                            let c = if level == QuotaLevel::Normal {
+                                palette.text_primary
+                            } else {
+                                txt_col
+                            };
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &chunk,
+                                cx,
+                                text_y,
+                                font_size,
+                                c,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &chunk, font_size);
                         }
                         StylePreset::Dot => {
                             let isz = 16.0 * s;
-                            renderer.draw_provider_brand(&mut pixmap, ProviderIcon::from_id(&q.id), cx + isz * 0.5, hf * 0.5, isz, txt_col);
+                            renderer.draw_provider_brand(
+                                &mut pixmap,
+                                ProviderIcon::from_id(&q.id),
+                                cx + isz * 0.5,
+                                hf * 0.5,
+                                isz,
+                                txt_col,
+                            );
                             cx += isz + 4.0 * s;
                             let filled = (frac * 5.0).round() as usize;
                             for i in 0..5 {
                                 let dc = if i < filled { col } else { palette.track_bg };
-                                fill_circle(&mut pixmap, cx + i as f32 * 5.6 * s + 2.2 * s, hf * 0.5, 2.0 * s, dc);
+                                fill_circle(
+                                    &mut pixmap,
+                                    cx + i as f32 * 5.6 * s + 2.2 * s,
+                                    hf * 0.5,
+                                    2.0 * s,
+                                    dc,
+                                );
                             }
                             cx += 30.0 * s + 5.0 * s;
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &pct_txt, cx, text_y, font_size, txt_col);
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &pct_txt,
+                                cx,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                         }
                         StylePreset::Orbit | StylePreset::QuotraX => {
                             let isz = 16.0 * s;
-                            renderer.draw_provider_brand(&mut pixmap, ProviderIcon::from_id(&q.id), cx + isz * 0.5, hf * 0.5, isz, txt_col);
+                            renderer.draw_provider_brand(
+                                &mut pixmap,
+                                ProviderIcon::from_id(&q.id),
+                                cx + isz * 0.5,
+                                hf * 0.5,
+                                isz,
+                                txt_col,
+                            );
                             cx += isz + 4.0 * s;
-                            stroke_arc_ring(&mut pixmap, cx + 6.5 * s, hf * 0.5, 5.5 * s, 2.0 * s, 0.0, 2.0 * PI, palette.track_bg);
+                            stroke_arc_ring(
+                                &mut pixmap,
+                                cx + 6.5 * s,
+                                hf * 0.5,
+                                5.5 * s,
+                                2.0 * s,
+                                0.0,
+                                2.0 * PI,
+                                palette.track_bg,
+                            );
                             if frac > 0.01 {
-                                stroke_arc_ring(&mut pixmap, cx + 6.5 * s, hf * 0.5, 5.5 * s, 2.0 * s, -PI * 0.5, 2.0 * PI * frac, col);
+                                stroke_arc_ring(
+                                    &mut pixmap,
+                                    cx + 6.5 * s,
+                                    hf * 0.5,
+                                    5.5 * s,
+                                    2.0 * s,
+                                    -PI * 0.5,
+                                    2.0 * PI * frac,
+                                    col,
+                                );
                             }
                             cx += 15.0 * s + 4.0 * s;
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &pct_txt, cx, text_y, font_size, txt_col);
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &pct_txt,
+                                cx,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                         }
                         StylePreset::Signal | StylePreset::QuotraPro => {
                             let isz = 16.0 * s;
-                            renderer.draw_provider_brand(&mut pixmap, ProviderIcon::from_id(&q.id), cx + isz * 0.5, hf * 0.5, isz, txt_col);
+                            renderer.draw_provider_brand(
+                                &mut pixmap,
+                                ProviderIcon::from_id(&q.id),
+                                cx + isz * 0.5,
+                                hf * 0.5,
+                                isz,
+                                txt_col,
+                            );
                             cx += isz + 4.0 * s;
                             for b in 0..4 {
                                 let bh = (4.0 + b as f32 * 2.6) * s;
                                 let active = p_opt.unwrap_or(0.0) >= (b as f32 * 25.0 + 10.0);
                                 let bc = if active { col } else { palette.track_bg };
-                                fill_rounded_rect(&mut pixmap, cx + b as f32 * 3.4 * s, hf * 0.5 + 6.0 * s - bh, 2.2 * s, bh, 1.0, bc);
+                                fill_rounded_rect(
+                                    &mut pixmap,
+                                    cx + b as f32 * 3.4 * s,
+                                    hf * 0.5 + 6.0 * s - bh,
+                                    2.2 * s,
+                                    bh,
+                                    1.0,
+                                    bc,
+                                );
                             }
                             cx += 15.0 * s + 4.5 * s;
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &pct_txt, cx, text_y, font_size, txt_col);
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &pct_txt,
+                                cx,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                         }
                         StylePreset::Capsule => {
@@ -360,17 +600,59 @@ pub fn render_taskbar_pixmap(
                             let cap_w = 8.0 * s + 17.0 * s + 5.0 * s + pw + 8.0 * s;
                             let cap_h = (hf - 6.0 * s).max(22.0 * s);
                             let cap_y = (hf - cap_h) * 0.5;
-                            fill_rounded_rect(&mut pixmap, cx, cap_y, cap_w, cap_h, cap_h * 0.5, palette.surface);
-                            stroke_rounded_rect(&mut pixmap, cx, cap_y, cap_w, cap_h, cap_h * 0.5, 1.0, col);
-                            renderer.draw_provider_brand(&mut pixmap, ProviderIcon::from_id(&q.id), cx + 16.5 * s, hf * 0.5, 16.0 * s, txt_col);
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &pct_txt, cx + 30.0 * s, text_y, font_size, txt_col);
+                            fill_rounded_rect(
+                                &mut pixmap,
+                                cx,
+                                cap_y,
+                                cap_w,
+                                cap_h,
+                                cap_h * 0.5,
+                                palette.surface,
+                            );
+                            stroke_rounded_rect(
+                                &mut pixmap,
+                                cx,
+                                cap_y,
+                                cap_w,
+                                cap_h,
+                                cap_h * 0.5,
+                                1.0,
+                                col,
+                            );
+                            renderer.draw_provider_brand(
+                                &mut pixmap,
+                                ProviderIcon::from_id(&q.id),
+                                cx + 16.5 * s,
+                                hf * 0.5,
+                                16.0 * s,
+                                txt_col,
+                            );
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &pct_txt,
+                                cx + 30.0 * s,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += cap_w;
                         }
                         StylePreset::Instrument => {
                             fill_circle(&mut pixmap, cx + 3.5 * s, hf * 0.5, 3.0 * s, col);
                             cx += 7.0 * s + 4.5 * s;
                             let chunk = format!("{} {}", q.short_name, pct_txt);
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &chunk, cx, text_y, font_size, txt_col);
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &chunk,
+                                cx,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &chunk, font_size);
                         }
                         _ => {
@@ -378,9 +660,25 @@ pub fn render_taskbar_pixmap(
                             fill_circle(&mut pixmap, cx + 3.0 * s, hf * 0.5, 2.7 * s, col);
                             cx += 6.0 * s + 4.5 * s;
                             let isz = 17.0 * s;
-                            renderer.draw_provider_brand(&mut pixmap, ProviderIcon::from_id(&q.id), cx + isz * 0.5, hf * 0.5, isz, txt_col);
+                            renderer.draw_provider_brand(
+                                &mut pixmap,
+                                ProviderIcon::from_id(&q.id),
+                                cx + isz * 0.5,
+                                hf * 0.5,
+                                isz,
+                                txt_col,
+                            );
                             cx += isz + 5.0 * s;
-                            draw_styled_tb_text(renderer, &mut pixmap, preset, &pct_txt, cx, text_y, font_size, txt_col);
+                            draw_styled_tb_text(
+                                renderer,
+                                &mut pixmap,
+                                preset,
+                                &pct_txt,
+                                cx,
+                                text_y,
+                                font_size,
+                                txt_col,
+                            );
                             cx += measure_styled_tb_text(renderer, preset, &pct_txt, font_size);
                         }
                     }
@@ -499,12 +797,8 @@ pub mod win {
             };
 
             let w = (desired_w_dip * scale).round() as i32;
-            let h = ((tray_h as f32) - (8.0 * scale))
-                .max(28.0 * scale)
-                .round() as i32;
-            let x = right_edge
-                - w
-                - (4.0 * scale).round() as i32
+            let h = ((tray_h as f32) - (8.0 * scale)).max(28.0 * scale).round() as i32;
+            let x = right_edge - w - (4.0 * scale).round() as i32
                 + (x_offset as f32 * scale).round() as i32;
             let y = tray_rect.top + (tray_h - h) / 2;
 
@@ -526,7 +820,8 @@ pub mod win {
         config: &AppConfig,
         interaction: PillInteraction,
     ) -> Option<(TaskbarAnchor, Option<tiny_skia::Pixmap>)> {
-        let desired_w_dip = measure_pill_width_dip(renderer, quotas, config.display_mode, config.style_preset);
+        let desired_w_dip =
+            measure_pill_width_dip(renderer, quotas, config.display_mode, config.style_preset);
         let anchor = compute_anchor(desired_w_dip, config.x_offset)?;
 
         if !anchor.visible {

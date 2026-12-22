@@ -199,14 +199,23 @@ mod tests {
             UpdateState::NoReleases
         );
         assert_eq!(
-            parse_releases_json(r#"[{"tag_name":"v1.0.1","draft":false,"prerelease":false}]"#, "1.0.1"),
+            parse_releases_json(
+                r#"[{"tag_name":"v1.0.1","draft":false,"prerelease":false}]"#,
+                "1.0.1"
+            ),
             UpdateState::UpToDate
         );
         assert_eq!(
-            parse_releases_json(r#"[{"tag_name":"v1.0.2","draft":false,"prerelease":false}]"#, "1.0.1"),
+            parse_releases_json(
+                r#"[{"tag_name":"v1.0.2","draft":false,"prerelease":false}]"#,
+                "1.0.1"
+            ),
             UpdateState::Available("1.0.2".to_string())
         );
-        assert_eq!(parse_releases_json("{bad json", "1.0.1"), UpdateState::Failed);
+        assert_eq!(
+            parse_releases_json("{bad json", "1.0.1"),
+            UpdateState::Failed
+        );
     }
 
     #[test]

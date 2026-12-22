@@ -51,14 +51,21 @@ pub struct NotificationEngine {
 
 impl NotificationEngine {
     /// Evaluates quotas and returns deduplicated toast notifications (only on state transitions!).
-    pub fn evaluate(&mut self, quotas: &[QuotaInfo], enabled: bool, lang: Lang) -> Vec<PendingToast> {
+    pub fn evaluate(
+        &mut self,
+        quotas: &[QuotaInfo],
+        enabled: bool,
+        lang: Lang,
+    ) -> Vec<PendingToast> {
         let mut toasts = Vec::new();
         for q in quotas {
             // Never trigger alerts on Stale, Offline, Unknown, or missing 5h quota data
             if !q.status.has_fresh_data() {
                 continue;
             }
-            let Some(w) = q.primary_5h_window() else { continue };
+            let Some(w) = q.primary_5h_window() else {
+                continue;
+            };
             if !w.remaining_percent.is_finite() {
                 continue;
             }
@@ -80,15 +87,24 @@ impl NotificationEngine {
             if cur.severity() > prev_tier.severity() {
                 let (title, body) = match (lang, cur) {
                     (Lang::Uk, NotifTier::Warn20) => (
-                        format!("QUOTRA · {} — залишилось {:.0}%", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — залишилось {:.0}%",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-годинний ліміт опустився нижче 20%.".to_string(),
                     ),
                     (Lang::Uk, NotifTier::Crit10) => (
-                        format!("QUOTRA · {} — критично {:.0}%", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — критично {:.0}%",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-годинний ліміт нижче 10%.".to_string(),
                     ),
                     (Lang::Uk, NotifTier::Crit5) => (
-                        format!("QUOTRA · {} — майже вичерпано ({:.0}%)", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — майже вичерпано ({:.0}%)",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "Залишилось менше 5% ресурсу.".to_string(),
                     ),
                     (Lang::Uk, NotifTier::Exhausted) => (
@@ -96,15 +112,24 @@ impl NotificationEngine {
                         "Очікуйте скидання 5-годинного вікна.".to_string(),
                     ),
                     (Lang::En, NotifTier::Warn20) => (
-                        format!("QUOTRA · {} — {:.0}% left", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — {:.0}% left",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-hour quota dropped below 20%.".to_string(),
                     ),
                     (Lang::En, NotifTier::Crit10) => (
-                        format!("QUOTRA · {} — critical {:.0}%", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — critical {:.0}%",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-hour quota dropped below 10%.".to_string(),
                     ),
                     (Lang::En, NotifTier::Crit5) => (
-                        format!("QUOTRA · {} — almost empty ({:.0}%)", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} — almost empty ({:.0}%)",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "Less than 5% quota remaining.".to_string(),
                     ),
                     (Lang::En, NotifTier::Exhausted) => (
@@ -118,14 +143,23 @@ impl NotificationEngine {
                     body,
                     is_warning: cur.severity() >= 2,
                 });
-            } else if prev_tier.severity() >= 1 && cur == NotifTier::Normal && w.remaining_percent >= 95.0 {
+            } else if prev_tier.severity() >= 1
+                && cur == NotifTier::Normal
+                && w.remaining_percent >= 95.0
+            {
                 let (title, body) = match lang {
                     Lang::Uk => (
-                        format!("QUOTRA · {} відновлено ({:.0}%)", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} відновлено ({:.0}%)",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-годинний ліміт успішно скинувся.".to_string(),
                     ),
                     Lang::En => (
-                        format!("QUOTRA · {} restored ({:.0}%)", q.provider_name, w.remaining_percent),
+                        format!(
+                            "QUOTRA · {} restored ({:.0}%)",
+                            q.provider_name, w.remaining_percent
+                        ),
                         "5-hour quota window has reset.".to_string(),
                     ),
                 };
@@ -169,7 +203,11 @@ pub fn show_windows_toast(hwnd: windows::Win32::Foundation::HWND, toast: &Pendin
             hWnd: hwnd,
             uID: 9001,
             uFlags: NIF_INFO | NIF_TIP,
-            dwInfoFlags: if toast.is_warning { NIIF_WARNING } else { NIIF_INFO },
+            dwInfoFlags: if toast.is_warning {
+                NIIF_WARNING
+            } else {
+                NIIF_INFO
+            },
             ..Default::default()
         };
         write_utf16(&mut nid.szTip, "QUOTRA");

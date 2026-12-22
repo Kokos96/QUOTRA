@@ -159,7 +159,13 @@ impl StylePreset {
             Self::Modular => LayoutKind::Modular,
             Self::Dot => LayoutKind::Dot,
             Self::Horizon => LayoutKind::Horizon,
-            Self::Fluent | Self::Liquid | Self::Graphite | Self::Island | Self::Paper | Self::Capsule | Self::Ambient => LayoutKind::Fluent,
+            Self::Fluent
+            | Self::Liquid
+            | Self::Graphite
+            | Self::Island
+            | Self::Paper
+            | Self::Capsule
+            | Self::Ambient => LayoutKind::Fluent,
         }
     }
 
@@ -308,7 +314,11 @@ impl ThemePalette {
             ThemeMode::Light => true,
             ThemeMode::System => system_apps_use_light_theme(),
         };
-        let mut p = if is_light { Self::light() } else { Self::dark() };
+        let mut p = if is_light {
+            Self::light()
+        } else {
+            Self::dark()
+        };
         match preset {
             StylePreset::Fluent | StylePreset::QuotraOne => {
                 if !is_light {
@@ -546,10 +556,7 @@ impl ThemePalette {
         self
     }
 
-    pub fn effective_panel_radius(
-        preset: StylePreset,
-        r_ov: crate::config::RadiusOverride,
-    ) -> f32 {
+    pub fn effective_panel_radius(preset: StylePreset, r_ov: crate::config::RadiusOverride) -> f32 {
         use crate::config::RadiusOverride;
         match r_ov {
             RadiusOverride::Auto => preset.panel_radius(),
@@ -576,10 +583,9 @@ fn read_personalize_dword(value_name: &str) -> Option<u32> {
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
     };
 
-    let subkey: Vec<u16> =
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
-            .encode_utf16()
-            .collect();
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
     let val: Vec<u16> = format!("{}\0", value_name).encode_utf16().collect();
 
     unsafe {

@@ -402,10 +402,11 @@ mod win_app {
                                 } else {
                                     None
                                 };
-                                if let Some(prev) = previous
-                                    .iter()
-                                    .find(|q| q.id == p.id() && !q.windows.is_empty() && q.matches_scope(scope.as_deref()))
-                                {
+                                if let Some(prev) = previous.iter().find(|q| {
+                                    q.id == p.id()
+                                        && !q.windows.is_empty()
+                                        && q.matches_scope(scope.as_deref())
+                                }) {
                                     let mut stale = prev.clone();
                                     stale.status = AvailabilityStatus::Stale;
                                     stale.status_note =
@@ -484,8 +485,8 @@ mod win_app {
                 {
                     for tw in &mut out.windows {
                         if let Some(fw) = fq.windows.iter().find(|w| w.id == tw.id) {
-                            tw.remaining_percent =
-                                fw.remaining_percent + (tw.remaining_percent - fw.remaining_percent) * ease;
+                            tw.remaining_percent = fw.remaining_percent
+                                + (tw.remaining_percent - fw.remaining_percent) * ease;
                             tw.used_percent = 100.0 - tw.remaining_percent;
                         }
                     }
@@ -497,7 +498,9 @@ mod win_app {
 
     fn show_quickview() {
         let prepared = APP.with(|cell| {
-            let Ok(mut b) = cell.try_borrow_mut() else { return None };
+            let Ok(mut b) = cell.try_borrow_mut() else {
+                return None;
+            };
             let app = b.as_mut()?;
             if app.flyout_open || !app.pill_hovered || !app.config.quickview_enabled {
                 return None;
@@ -519,7 +522,9 @@ mod win_app {
 
     fn hide_quickview() {
         let hwnd = APP.with(|cell| {
-            let Ok(mut b) = cell.try_borrow_mut() else { return None };
+            let Ok(mut b) = cell.try_borrow_mut() else {
+                return None;
+            };
             let app = b.as_mut()?;
             if app.quickview_open {
                 app.quickview_open = false;
@@ -619,7 +624,11 @@ mod win_app {
                 filtered
             };
             let hist_snap = app.history.read().map(|h| h.clone()).unwrap_or_default();
-            let upd_snap = app.update_state.read().map(|u| u.clone()).unwrap_or(UpdateState::Idle);
+            let upd_snap = app
+                .update_state
+                .read()
+                .map(|u| u.clone())
+                .unwrap_or(UpdateState::Idle);
             let is_ref = app.refreshing.load(Ordering::Relaxed);
 
             // Smooth 180ms ease-out-cubic open slide + fade
@@ -755,7 +764,10 @@ mod win_app {
         let (mode_lbl, is_auto) = APP.with(|cell| {
             cell.try_borrow()
                 .ok()
-                .and_then(|b| b.as_ref().map(|a| (a.config.display_mode.next().label_uk(), a.config.autostart)))
+                .and_then(|b| {
+                    b.as_ref()
+                        .map(|a| (a.config.display_mode.next().label_uk(), a.config.autostart))
+                })
                 .unwrap_or(("Компактний", false))
         });
 
@@ -769,8 +781,18 @@ mod win_app {
             let s_auto = wide("Автозапуск з Windows");
             let s_quit = wide("Вихід");
 
-            let _ = AppendMenuW(menu, MF_STRING, CMD_REFRESH as usize, PCWSTR(s_refresh.as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_CYCLE_MODE as usize, PCWSTR(s_mode.as_ptr()));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_REFRESH as usize,
+                PCWSTR(s_refresh.as_ptr()),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_CYCLE_MODE as usize,
+                PCWSTR(s_mode.as_ptr()),
+            );
             let _ = AppendMenuW(
                 menu,
                 MF_STRING | if is_auto { MF_CHECKED } else { MF_UNCHECKED },
@@ -1182,11 +1204,12 @@ mod win_app {
                                 })
                                 .is_some();
                             if ok {
-                                app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
-                                    "CSV збережено у Downloads".into()
-                                } else {
-                                    "CSV saved to Downloads".into()
-                                });
+                                app.backup_note =
+                                    Some(if app.config.language == crate::i18n::Lang::Uk {
+                                        "CSV збережено у Downloads".into()
+                                    } else {
+                                        "CSV saved to Downloads".into()
+                                    });
                             }
                         }
                     }
@@ -1254,7 +1277,9 @@ mod win_app {
                         if let Some(app) = b.as_mut() {
                             match pid.as_str() {
                                 "codex" => app.config.show_codex = !app.config.show_codex,
-                                "antigravity" => app.config.show_antigravity = !app.config.show_antigravity,
+                                "antigravity" => {
+                                    app.config.show_antigravity = !app.config.show_antigravity
+                                }
                                 _ => {}
                             }
                             if !app.config.show_codex && !app.config.show_antigravity {
@@ -1269,9 +1294,15 @@ mod win_app {
             }
             FlyoutAction::CheckUpdates => {
                 let info = APP.with(|cell| {
-                    let Ok(b) = cell.try_borrow() else { return None };
+                    let Ok(b) = cell.try_borrow() else {
+                        return None;
+                    };
                     let app = b.as_ref()?;
-                    let cur = app.update_state.read().map(|u| u.clone()).unwrap_or(UpdateState::Idle);
+                    let cur = app
+                        .update_state
+                        .read()
+                        .map(|u| u.clone())
+                        .unwrap_or(UpdateState::Idle);
                     Some((app.pill_hwnd.0 as isize, app.update_state.clone(), cur))
                 });
                 if let Some((hwnd_raw, upd_arc, cur)) = info {
@@ -1311,11 +1342,12 @@ mod win_app {
                     if let Ok(mut b) = cell.try_borrow_mut() {
                         if let Some(app) = b.as_mut() {
                             if app.config.export_backup().is_some() {
-                                app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
-                                    "Бекап збережено у Downloads".into()
-                                } else {
-                                    "Backup saved to Downloads".into()
-                                });
+                                app.backup_note =
+                                    Some(if app.config.language == crate::i18n::Lang::Uk {
+                                        "Бекап збережено у Downloads".into()
+                                    } else {
+                                        "Backup saved to Downloads".into()
+                                    });
                             }
                         }
                     }
@@ -1402,7 +1434,9 @@ mod win_app {
             }
             WM_MOUSEMOVE => {
                 let needs_redraw = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return false;
+                    };
                     if let Some(app) = b.as_mut() {
                         if !app.pill_hovered {
                             app.pill_hovered = true;
@@ -1485,7 +1519,9 @@ mod win_app {
                     let mut toasts = Vec::new();
                     if !is_ref && !raw.is_empty() {
                         let toasts_on = app.config.notifications_enabled && !app.config.quiet_mode;
-                        toasts = app.notif_engine.evaluate(&raw, toasts_on, app.config.language);
+                        toasts = app
+                            .notif_engine
+                            .evaluate(&raw, toasts_on, app.config.language);
                         if app.flyout_open {
                             app.tween_started_at = Some(std::time::Instant::now());
                         } else {
@@ -1615,7 +1651,11 @@ mod win_app {
                         c.try_borrow().ok().and_then(|b| {
                             b.as_ref().and_then(|a| match a.view {
                                 FlyoutView::StylePicker(p) => {
-                                    let next = if vk == VK_RIGHT.0 { (p + 1) % 3 } else { (p + 2) % 3 };
+                                    let next = if vk == VK_RIGHT.0 {
+                                        (p + 1) % 3
+                                    } else {
+                                        (p + 2) % 3
+                                    };
                                     Some(FlyoutAction::StylePickerPage(next))
                                 }
                                 FlyoutView::Settings(tab) => {
@@ -1626,7 +1666,11 @@ mod win_app {
                                         SettingsTab::System,
                                     ];
                                     let idx = order.iter().position(|t| *t == tab).unwrap_or(0);
-                                    let next = if vk == VK_RIGHT.0 { (idx + 1) % 4 } else { (idx + 3) % 4 };
+                                    let next = if vk == VK_RIGHT.0 {
+                                        (idx + 1) % 4
+                                    } else {
+                                        (idx + 3) % 4
+                                    };
                                     Some(FlyoutAction::SettingsTab(order[next]))
                                 }
                                 _ => None,
@@ -1642,7 +1686,9 @@ mod win_app {
             WM_MOUSEMOVE => {
                 let (px, py) = cursor_xy(lparam);
                 let changed = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return false;
+                    };
                     let Some(app) = b.as_mut() else { return false };
                     let hit = app.flyout_layout.hit_test(px, py);
                     if hit != app.flyout_hover {
@@ -1666,7 +1712,9 @@ mod win_app {
             }
             WM_MOUSELEAVE => {
                 let changed = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return false;
+                    };
                     if let Some(app) = b.as_mut() {
                         if app.flyout_hover.is_some() {
                             app.flyout_hover = None;
@@ -1683,7 +1731,9 @@ mod win_app {
             WM_LBUTTONDOWN => {
                 let (px, py) = cursor_xy(lparam);
                 let changed = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return false;
+                    };
                     let Some(app) = b.as_mut() else { return false };
                     let hit = app.flyout_layout.hit_test(px, py);
                     app.flyout_pressed = hit;
@@ -1697,7 +1747,9 @@ mod win_app {
             WM_LBUTTONUP => {
                 let (px, py) = cursor_xy(lparam);
                 let action = APP.with(|cell| {
-                    let Ok(mut b) = cell.try_borrow_mut() else { return None };
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return None;
+                    };
                     let app = b.as_mut()?;
                     let pressed = app.flyout_pressed.take();
                     let hit = app.flyout_layout.hit_test(px, py);
@@ -1797,21 +1849,80 @@ mod qa_render_tests {
         }
 
         let cases = vec![
-            ("overview_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Overview),
-            ("overview_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Overview),
-            ("overview_critical_dark.png", &quotas_crit, ThemePalette::dark(), FlyoutView::Overview),
-            ("welcome_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Welcome),
-            ("detail_codex_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::ProviderDetail("codex".into(), 24)),
-            ("settings_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance)),
-            ("settings_taskbar_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Taskbar)),
-            ("settings_data_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Data)),
-            ("settings_system_dark.png", &quotas_ok, ThemePalette::dark(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::System)),
-            ("settings_light.png", &quotas_ok, ThemePalette::light(), FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance)),
-            ("style_picker_dark.png", &quotas_ok, ThemePalette::resolve_preset(crate::ui::theme::ThemeMode::Dark, crate::ui::theme::StylePreset::Fluent), FlyoutView::StylePicker(0)),
+            (
+                "overview_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Overview,
+            ),
+            (
+                "overview_light.png",
+                &quotas_ok,
+                ThemePalette::light(),
+                FlyoutView::Overview,
+            ),
+            (
+                "overview_critical_dark.png",
+                &quotas_crit,
+                ThemePalette::dark(),
+                FlyoutView::Overview,
+            ),
+            (
+                "welcome_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Welcome,
+            ),
+            (
+                "detail_codex_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::ProviderDetail("codex".into(), 24),
+            ),
+            (
+                "settings_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance),
+            ),
+            (
+                "settings_taskbar_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Settings(crate::ui::flyout::SettingsTab::Taskbar),
+            ),
+            (
+                "settings_data_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Settings(crate::ui::flyout::SettingsTab::Data),
+            ),
+            (
+                "settings_system_dark.png",
+                &quotas_ok,
+                ThemePalette::dark(),
+                FlyoutView::Settings(crate::ui::flyout::SettingsTab::System),
+            ),
+            (
+                "settings_light.png",
+                &quotas_ok,
+                ThemePalette::light(),
+                FlyoutView::Settings(crate::ui::flyout::SettingsTab::Appearance),
+            ),
+            (
+                "style_picker_dark.png",
+                &quotas_ok,
+                ThemePalette::resolve_preset(
+                    crate::ui::theme::ThemeMode::Dark,
+                    crate::ui::theme::StylePreset::Fluent,
+                ),
+                FlyoutView::StylePicker(0),
+            ),
         ];
 
         for (file, q, pal, view) in cases {
-            let (pm, layout) = render_flyout_pixmap(&renderer, q, &hist, &cfg, &pal, &view, false, None, 1.5);
+            let (pm, layout) =
+                render_flyout_pixmap(&renderer, q, &hist, &cfg, &pal, &view, false, None, 1.5);
             let pm = pm.expect("flyout pixmap");
             assert!(layout.width > 300 && layout.height > 150);
             pm.save_png(out_dir.join(file)).expect("save png");
@@ -1839,23 +1950,77 @@ mod qa_render_tests {
         ];
 
         for (file, preset, mode) in [
-            ("overview_terminal_dark.png", crate::ui::theme::StylePreset::Terminal, crate::ui::theme::ThemeMode::Dark),
-            ("overview_orbit_dark.png", crate::ui::theme::StylePreset::Orbit, crate::ui::theme::ThemeMode::Dark),
-            ("overview_instrument_light.png", crate::ui::theme::StylePreset::Instrument, crate::ui::theme::ThemeMode::Light),
-            ("overview_swiss_dark.png", crate::ui::theme::StylePreset::Swiss, crate::ui::theme::ThemeMode::Dark),
-            ("overview_bento_dark.png", crate::ui::theme::StylePreset::Bento, crate::ui::theme::ThemeMode::Dark),
-            ("overview_dot_dark.png", crate::ui::theme::StylePreset::Dot, crate::ui::theme::ThemeMode::Dark),
-            ("overview_paper_dark.png", crate::ui::theme::StylePreset::Paper, crate::ui::theme::ThemeMode::Dark),
-            ("overview_capsule_dark.png", crate::ui::theme::StylePreset::Capsule, crate::ui::theme::ThemeMode::Dark),
-            ("overview_hud_dark.png", crate::ui::theme::StylePreset::Hud, crate::ui::theme::ThemeMode::Dark),
-            ("overview_signal_dark.png", crate::ui::theme::StylePreset::Signal, crate::ui::theme::ThemeMode::Dark),
-            ("overview_modular_dark.png", crate::ui::theme::StylePreset::Modular, crate::ui::theme::ThemeMode::Dark),
+            (
+                "overview_terminal_dark.png",
+                crate::ui::theme::StylePreset::Terminal,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_orbit_dark.png",
+                crate::ui::theme::StylePreset::Orbit,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_instrument_light.png",
+                crate::ui::theme::StylePreset::Instrument,
+                crate::ui::theme::ThemeMode::Light,
+            ),
+            (
+                "overview_swiss_dark.png",
+                crate::ui::theme::StylePreset::Swiss,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_bento_dark.png",
+                crate::ui::theme::StylePreset::Bento,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_dot_dark.png",
+                crate::ui::theme::StylePreset::Dot,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_paper_dark.png",
+                crate::ui::theme::StylePreset::Paper,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_capsule_dark.png",
+                crate::ui::theme::StylePreset::Capsule,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_hud_dark.png",
+                crate::ui::theme::StylePreset::Hud,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_signal_dark.png",
+                crate::ui::theme::StylePreset::Signal,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
+            (
+                "overview_modular_dark.png",
+                crate::ui::theme::StylePreset::Modular,
+                crate::ui::theme::ThemeMode::Dark,
+            ),
         ] {
             let mut c = cfg.clone();
             c.style_preset = preset;
             c.theme_mode = mode;
             let pal = ThemePalette::resolve_preset(mode, preset);
-            let (pm, layout) = render_flyout_pixmap(&renderer, &quotas_dual, &hist, &c, &pal, &FlyoutView::Overview, false, None, 1.5);
+            let (pm, layout) = render_flyout_pixmap(
+                &renderer,
+                &quotas_dual,
+                &hist,
+                &c,
+                &pal,
+                &FlyoutView::Overview,
+                false,
+                None,
+                1.5,
+            );
             let pm = pm.expect("styled overview pixmap");
             assert!(layout.width > 300 && layout.height > 150);
             pm.save_png(out_dir.join(file)).expect("save styled png");
@@ -1863,9 +2028,18 @@ mod qa_render_tests {
 
         // Quick View hover card QA snapshot
         {
-            let pal = ThemePalette::resolve_preset(crate::ui::theme::ThemeMode::Dark, crate::ui::theme::StylePreset::Fluent);
-            let qv = crate::ui::quickview::render_quickview_pixmap(&renderer, &quotas_dual, &cfg, &pal, 1.5)
-                .expect("quickview pixmap");
+            let pal = ThemePalette::resolve_preset(
+                crate::ui::theme::ThemeMode::Dark,
+                crate::ui::theme::StylePreset::Fluent,
+            );
+            let qv = crate::ui::quickview::render_quickview_pixmap(
+                &renderer,
+                &quotas_dual,
+                &cfg,
+                &pal,
+                1.5,
+            )
+            .expect("quickview pixmap");
             qv.save_png(out_dir.join("quickview_dark.png"))
                 .expect("save quickview png");
         }
@@ -1875,8 +2049,20 @@ mod qa_render_tests {
             let mut c = cfg.clone();
             c.theme_mode = crate::ui::theme::ThemeMode::Dark;
             let pal = ThemePalette::resolve_preset(c.theme_mode, c.style_preset);
-            let hov = crate::ui::flyout::FlyoutAction::SelectStylePreset(crate::ui::theme::StylePreset::Terminal);
-            let (pm, _) = render_flyout_pixmap(&renderer, &quotas_dual, &hist, &c, &pal, &FlyoutView::StylePicker(1), false, Some(&hov), 1.5);
+            let hov = crate::ui::flyout::FlyoutAction::SelectStylePreset(
+                crate::ui::theme::StylePreset::Terminal,
+            );
+            let (pm, _) = render_flyout_pixmap(
+                &renderer,
+                &quotas_dual,
+                &hist,
+                &c,
+                &pal,
+                &FlyoutView::StylePicker(1),
+                false,
+                Some(&hov),
+                1.5,
+            );
             pm.expect("style picker hover pixmap")
                 .save_png(out_dir.join("style_picker_terminal_preview.png"))
                 .expect("save picker hover png");
@@ -1884,15 +2070,51 @@ mod qa_render_tests {
 
         // Render all 3 taskbar modes on dark taskbar + style-specific taskbar pills
         for (name, mode, preset) in [
-            ("taskbar_minimal.png", DisplayMode::Minimal, crate::ui::theme::StylePreset::Fluent),
-            ("taskbar_compact.png", DisplayMode::Compact, crate::ui::theme::StylePreset::Fluent),
-            ("taskbar_detailed.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Fluent),
-            ("taskbar_terminal.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Terminal),
-            ("taskbar_orbit.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Orbit),
-            ("taskbar_signal.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Signal),
-            ("taskbar_dot.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Dot),
-            ("taskbar_paper.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Paper),
-            ("taskbar_capsule.png", DisplayMode::Detailed, crate::ui::theme::StylePreset::Capsule),
+            (
+                "taskbar_minimal.png",
+                DisplayMode::Minimal,
+                crate::ui::theme::StylePreset::Fluent,
+            ),
+            (
+                "taskbar_compact.png",
+                DisplayMode::Compact,
+                crate::ui::theme::StylePreset::Fluent,
+            ),
+            (
+                "taskbar_detailed.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Fluent,
+            ),
+            (
+                "taskbar_terminal.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Terminal,
+            ),
+            (
+                "taskbar_orbit.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Orbit,
+            ),
+            (
+                "taskbar_signal.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Signal,
+            ),
+            (
+                "taskbar_dot.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Dot,
+            ),
+            (
+                "taskbar_paper.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Paper,
+            ),
+            (
+                "taskbar_capsule.png",
+                DisplayMode::Detailed,
+                crate::ui::theme::StylePreset::Capsule,
+            ),
         ] {
             let w_dip = measure_pill_width_dip(&renderer, &quotas_dual, mode, preset);
             let pm = render_taskbar_pixmap(
@@ -1951,7 +2173,15 @@ mod qa_render_tests {
             fill_rounded_rect(&mut sheet, 0.0, 0.0, 340.0, 320.0, 12.0, pal.bg);
             for (row, (name, st)) in styles.iter().enumerate() {
                 let cy = 24.0 + row as f32 * 38.0;
-                renderer.draw_text(&mut sheet, name, 16.0, cy - 8.0, 14.0, pal.text_secondary, true);
+                renderer.draw_text(
+                    &mut sheet,
+                    name,
+                    16.0,
+                    cy - 8.0,
+                    14.0,
+                    pal.text_secondary,
+                    true,
+                );
                 for (col, ic) in [
                     VectorIcon::Pin,
                     VectorIcon::Refresh,
@@ -1962,7 +2192,17 @@ mod qa_render_tests {
                 .enumerate()
                 {
                     let cx = 140.0 + col as f32 * 48.0;
-                    renderer.draw_ui_icon(&mut sheet, *ic, *st, cx, cy, 22.0, pal.text_primary, 0.0, false);
+                    renderer.draw_ui_icon(
+                        &mut sheet,
+                        *ic,
+                        *st,
+                        cx,
+                        cy,
+                        22.0,
+                        pal.text_primary,
+                        0.0,
+                        false,
+                    );
                 }
             }
             sheet
@@ -1981,7 +2221,11 @@ mod qa_render_tests {
         let hist = UsageHistory::default();
 
         // Build all 13 required quota edge-case scenarios
-        let make_scenario = |pct_5h: Option<f32>, pct_wk: Option<f32>, status: AvailabilityStatus, with_reset: bool| -> Vec<QuotaInfo> {
+        let make_scenario = |pct_5h: Option<f32>,
+                             pct_wk: Option<f32>,
+                             status: AvailabilityStatus,
+                             with_reset: bool|
+         -> Vec<QuotaInfo> {
             let mut wins = Vec::new();
             if let Some(p5) = pct_5h {
                 wins.push(QuotaWindow {
@@ -1989,7 +2233,11 @@ mod qa_render_tests {
                     label: "Ліміт 5г".into(),
                     remaining_percent: p5,
                     used_percent: 100.0 - p5,
-                    reset_at: if with_reset { Some(Utc::now() + Duration::minutes(45)) } else { None },
+                    reset_at: if with_reset {
+                        Some(Utc::now() + Duration::minutes(45))
+                    } else {
+                        None
+                    },
                 });
             }
             if let Some(pw) = pct_wk {
@@ -1998,7 +2246,11 @@ mod qa_render_tests {
                     label: "Тижневий ліміт".into(),
                     remaining_percent: pw,
                     used_percent: 100.0 - pw,
-                    reset_at: if with_reset { Some(Utc::now() + Duration::hours(48)) } else { None },
+                    reset_at: if with_reset {
+                        Some(Utc::now() + Duration::hours(48))
+                    } else {
+                        None
+                    },
                 });
             }
             vec![
@@ -2030,23 +2282,71 @@ mod qa_render_tests {
         };
 
         let scenarios: Vec<(&str, Vec<QuotaInfo>)> = vec![
-            ("0%", make_scenario(Some(0.0), Some(40.0), AvailabilityStatus::Exhausted, true)),
-            ("1%", make_scenario(Some(1.0), Some(40.0), AvailabilityStatus::Connected, true)),
-            ("5%", make_scenario(Some(5.0), Some(40.0), AvailabilityStatus::Connected, true)),
-            ("10%", make_scenario(Some(10.0), Some(40.0), AvailabilityStatus::Connected, true)),
-            ("50%", make_scenario(Some(50.0), Some(50.0), AvailabilityStatus::Connected, true)),
-            ("99%", make_scenario(Some(99.0), Some(99.0), AvailabilityStatus::Connected, true)),
-            ("100%", make_scenario(Some(100.0), Some(100.0), AvailabilityStatus::Connected, true)),
-            ("unknown", make_scenario(None, None, AvailabilityStatus::QuotaUnavailable, false)),
-            ("offline", make_scenario(None, None, AvailabilityStatus::Offline, false)),
-            ("stale", make_scenario(Some(25.0), Some(60.0), AvailabilityStatus::Stale, true)),
-            ("missing_5h", make_scenario(None, Some(72.0), AvailabilityStatus::Connected, true)),
-            ("missing_wk", make_scenario(Some(64.0), None, AvailabilityStatus::Connected, true)),
-            ("missing_reset", make_scenario(Some(42.0), Some(80.0), AvailabilityStatus::Connected, false)),
+            (
+                "0%",
+                make_scenario(Some(0.0), Some(40.0), AvailabilityStatus::Exhausted, true),
+            ),
+            (
+                "1%",
+                make_scenario(Some(1.0), Some(40.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "5%",
+                make_scenario(Some(5.0), Some(40.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "10%",
+                make_scenario(Some(10.0), Some(40.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "50%",
+                make_scenario(Some(50.0), Some(50.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "99%",
+                make_scenario(Some(99.0), Some(99.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "100%",
+                make_scenario(
+                    Some(100.0),
+                    Some(100.0),
+                    AvailabilityStatus::Connected,
+                    true,
+                ),
+            ),
+            (
+                "unknown",
+                make_scenario(None, None, AvailabilityStatus::QuotaUnavailable, false),
+            ),
+            (
+                "offline",
+                make_scenario(None, None, AvailabilityStatus::Offline, false),
+            ),
+            (
+                "stale",
+                make_scenario(Some(25.0), Some(60.0), AvailabilityStatus::Stale, true),
+            ),
+            (
+                "missing_5h",
+                make_scenario(None, Some(72.0), AvailabilityStatus::Connected, true),
+            ),
+            (
+                "missing_wk",
+                make_scenario(Some(64.0), None, AvailabilityStatus::Connected, true),
+            ),
+            (
+                "missing_reset",
+                make_scenario(Some(42.0), Some(80.0), AvailabilityStatus::Connected, false),
+            ),
         ];
 
         // Verify strict invariants on missing_5h: never substitute weekly for 5h!
-        let missing_5h = &scenarios.iter().find(|(n, _)| *n == "missing_5h").unwrap().1[0];
+        let missing_5h = &scenarios
+            .iter()
+            .find(|(n, _)| *n == "missing_5h")
+            .unwrap()
+            .1[0];
         assert!(missing_5h.primary_5h_window().is_none());
         assert!(missing_5h.primary_remaining().is_none());
         assert_eq!(missing_5h.weekly_window().unwrap().remaining_percent, 72.0);
@@ -2056,7 +2356,11 @@ mod qa_render_tests {
         for name in ["unknown", "offline", "stale"] {
             let q = &scenarios.iter().find(|(n, _)| *n == name).unwrap().1;
             let toasts = engine.evaluate(q, true, crate::i18n::Lang::Uk);
-            assert!(toasts.is_empty(), "False toast emitted for scenario {}", name);
+            assert!(
+                toasts.is_empty(),
+                "False toast emitted for scenario {}",
+                name
+            );
         }
 
         // Render ALL 23 StylePresets × key edge cases (Dark + Light) across Flyout, QuickView, Taskbar
@@ -2100,7 +2404,11 @@ mod qa_render_tests {
                         preset,
                         name
                     );
-                    for dm in [DisplayMode::Minimal, DisplayMode::Compact, DisplayMode::Detailed] {
+                    for dm in [
+                        DisplayMode::Minimal,
+                        DisplayMode::Compact,
+                        DisplayMode::Detailed,
+                    ] {
                         let w_dip = measure_pill_width_dip(&renderer, quotas, dm, preset);
                         let pm = render_taskbar_pixmap(
                             &renderer,
@@ -2113,7 +2421,13 @@ mod qa_render_tests {
                             38,
                             1.0,
                         );
-                        assert!(pm.is_some(), "Taskbar failed for {:?} {:?} {}", preset, dm, name);
+                        assert!(
+                            pm.is_some(),
+                            "Taskbar failed for {:?} {:?} {}",
+                            preset,
+                            dm,
+                            name
+                        );
                     }
                 }
             }

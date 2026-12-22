@@ -43,8 +43,7 @@ impl UsageHistory {
             }
             for w in &q.windows {
                 // Reject non-finite or out-of-range measurements so invalid data never enters history
-                if !w.remaining_percent.is_finite()
-                    || !(0.0..=100.0).contains(&w.remaining_percent)
+                if !w.remaining_percent.is_finite() || !(0.0..=100.0).contains(&w.remaining_percent)
                 {
                     continue;
                 }
@@ -94,16 +93,14 @@ impl UsageHistory {
             .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
             .or_else(AppConfig::data_dir)?;
         let path = dir.join("quotra-history.csv");
-        let mut out = String::from("recorded_at,provider_id,window_id,remaining_percent,reset_at\n");
+        let mut out =
+            String::from("recorded_at,provider_id,window_id,remaining_percent,reset_at\n");
         for s in &self.samples {
             if s.provider_id == "codex" && (scope.is_none() || s.account_scope.as_deref() != scope)
             {
                 continue;
             }
-            let rst = s
-                .reset_at
-                .map(|r| r.to_rfc3339())
-                .unwrap_or_default();
+            let rst = s.reset_at.map(|r| r.to_rfc3339()).unwrap_or_default();
             out.push_str(&format!(
                 "{},{},{},{:.2},{}\n",
                 s.recorded_at.to_rfc3339(),

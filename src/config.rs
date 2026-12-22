@@ -363,14 +363,7 @@ pub fn set_autostart(enable: bool) -> bool {
                     wide.as_ptr() as *const u8,
                     wide.len() * std::mem::size_of::<u16>(),
                 );
-                RegSetValueExW(
-                    hkey,
-                    PCWSTR(value_name.as_ptr()),
-                    0,
-                    REG_SZ,
-                    Some(bytes),
-                )
-                .is_ok()
+                RegSetValueExW(hkey, PCWSTR(value_name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok()
             } else {
                 false
             }
@@ -408,15 +401,8 @@ pub fn is_autostart_enabled() -> bool {
         {
             return false;
         }
-        let exists = RegQueryValueExW(
-            hkey,
-            PCWSTR(value_name.as_ptr()),
-            None,
-            None,
-            None,
-            None,
-        )
-        .is_ok();
+        let exists =
+            RegQueryValueExW(hkey, PCWSTR(value_name.as_ptr()), None, None, None, None).is_ok();
         let _ = RegCloseKey(hkey);
         exists
     }

@@ -14,7 +14,11 @@ impl AntigravityProvider {
 
     fn resolve_agy_binary() -> PathBuf {
         if let Some(base) = BaseDirs::new() {
-            let local_bin = base.data_local_dir().join("agy").join("bin").join("agy.exe");
+            let local_bin = base
+                .data_local_dir()
+                .join("agy")
+                .join("bin")
+                .join("agy.exe");
             if local_bin.exists() {
                 return local_bin;
             }
@@ -75,7 +79,11 @@ pub fn strip_ansi_codes(input: &str) -> String {
 }
 
 fn split_usage_cols(line: &str) -> Vec<&str> {
-    let tab_cols: Vec<&str> = line.split('\t').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let tab_cols: Vec<&str> = line
+        .split('\t')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     if tab_cols.len() >= 3 {
         return tab_cols;
     }
@@ -235,25 +243,26 @@ fn run_agy_hidden(bin: &PathBuf, cwd: &PathBuf) -> Result<CmdOutput> {
 }
 
 #[cfg(windows)]
-fn run_conpty_command(cmd_line_str: &str, cwd: &std::path::Path, timeout_ms: u32) -> Result<CmdOutput> {
+fn run_conpty_command(
+    cmd_line_str: &str,
+    cwd: &std::path::Path,
+    timeout_ms: u32,
+) -> Result<CmdOutput> {
     use std::ffi::c_void;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::Console::{
-        ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON,
-    };
+    use windows::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON};
     use windows::Win32::System::JobObjects::{
-        CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Pipes::CreatePipe;
     use windows::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
         InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
         WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-        PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -299,16 +308,17 @@ fn run_conpty_command(cmd_line_str: &str, cwd: &std::path::Path, timeout_ms: u32
             return Err(anyhow!("CreatePipe pty_out: {}", e));
         }
 
-        let hpcon = match CreatePseudoConsole(COORD { X: 240, Y: 40 }, pty_in_read, pty_out_write, 0) {
-            Ok(h) => h,
-            Err(e) => {
-                let _ = CloseHandle(pty_in_read);
-                let _ = CloseHandle(pty_in_write);
-                let _ = CloseHandle(pty_out_read);
-                let _ = CloseHandle(pty_out_write);
-                return Err(anyhow!("CreatePseudoConsole: {}", e));
-            }
-        };
+        let hpcon =
+            match CreatePseudoConsole(COORD { X: 240, Y: 40 }, pty_in_read, pty_out_write, 0) {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = CloseHandle(pty_in_read);
+                    let _ = CloseHandle(pty_in_write);
+                    let _ = CloseHandle(pty_out_read);
+                    let _ = CloseHandle(pty_out_write);
+                    return Err(anyhow!("CreatePseudoConsole: {}", e));
+                }
+            };
 
         // Pseudo-console owns duplicates of these ends now
         let _ = CloseHandle(pty_in_read);
@@ -657,7 +667,10 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
             15_000,
         )
         .unwrap();
-        assert!(big.success, "large stdout child should exit cleanly without pipe deadlock");
+        assert!(
+            big.success,
+            "large stdout child should exit cleanly without pipe deadlock"
+        );
         assert!(big.stdout.len() <= 512 * 1024);
         assert!(big.stdout.len() > 100 * 1024);
 

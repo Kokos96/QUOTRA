@@ -53,13 +53,22 @@ impl IconStyle {
     pub fn from_preset(preset: crate::ui::theme::StylePreset) -> Self {
         use crate::ui::theme::StylePreset;
         match preset {
-            StylePreset::Fluent | StylePreset::QuotraOne | StylePreset::Island | StylePreset::Capsule => Self::Fluent,
+            StylePreset::Fluent
+            | StylePreset::QuotraOne
+            | StylePreset::Island
+            | StylePreset::Capsule => Self::Fluent,
             StylePreset::Signature | StylePreset::Paper | StylePreset::Ambient => Self::Signature,
             StylePreset::Graphite | StylePreset::Bento | StylePreset::Modular => Self::Graphite,
             StylePreset::QuotraPro | StylePreset::Signal | StylePreset::Instrument => Self::Pro,
-            StylePreset::Orbit | StylePreset::Liquid | StylePreset::Horizon | StylePreset::QuotraX => Self::Orbit,
+            StylePreset::Orbit
+            | StylePreset::Liquid
+            | StylePreset::Horizon
+            | StylePreset::QuotraX => Self::Orbit,
             StylePreset::Dot => Self::Dot,
-            StylePreset::Terminal | StylePreset::Hud | StylePreset::Swiss | StylePreset::Monolith => Self::Terminal,
+            StylePreset::Terminal
+            | StylePreset::Hud
+            | StylePreset::Swiss
+            | StylePreset::Monolith => Self::Terminal,
             StylePreset::Pure => Self::Pure,
         }
     }
@@ -231,10 +240,8 @@ impl Renderer {
 
         for ch in text.chars() {
             let id = scaled.glyph_id(ch);
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
+            let glyph = id
+                .with_scale_and_position(PxScale::from(size), ab_glyph::point(caret_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bounds = outlined.px_bounds();
                 outlined.draw(|gx, gy, v| {
@@ -264,7 +271,9 @@ impl Renderer {
             return self.measure_text(text, size, false);
         };
         let scaled = font.as_scaled(PxScale::from(size));
-        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
+        text.chars()
+            .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+            .sum()
     }
 
     pub fn draw_mono_bold(
@@ -303,7 +312,8 @@ impl Renderer {
                 if let Some(outlined) = font.outline_glyph(glyph) {
                     let bounds = outlined.px_bounds();
                     outlined.draw(|gx, gy, v| {
-                        let cov = (v.powf(0.66) * ca * if pass == 0 { 1.0 } else { 0.58 }).clamp(0.0, 1.0);
+                        let cov = (v.powf(0.66) * ca * if pass == 0 { 1.0 } else { 0.58 })
+                            .clamp(0.0, 1.0);
                         if cov <= 0.004 {
                             return;
                         }
@@ -330,7 +340,9 @@ impl Renderer {
             return self.measure_text(text, size, true);
         };
         let scaled = font.as_scaled(PxScale::from(size));
-        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
+        text.chars()
+            .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+            .sum()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -411,7 +423,9 @@ impl Renderer {
             return self.measure_text(text, size, bold);
         };
         let scaled = font.as_scaled(PxScale::from(size));
-        text.chars().map(|ch| scaled.h_advance(scaled.glyph_id(ch))).sum()
+        text.chars()
+            .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+            .sum()
     }
 
     pub fn draw_fluent_glyph(
@@ -482,21 +496,33 @@ impl Renderer {
         if rotation.abs() < 0.001 {
             let ch = match (style, icon) {
                 (IconStyle::Signature | IconStyle::Pure, VectorIcon::Pin) => {
-                    if active { '\u{E841}' } else { '\u{E840}' }
+                    if active {
+                        '\u{E841}'
+                    } else {
+                        '\u{E840}'
+                    }
                 }
                 (IconStyle::Signature | IconStyle::Pure, VectorIcon::Refresh) => '\u{E895}',
                 (IconStyle::Signature | IconStyle::Pure, VectorIcon::Settings) => '\u{E9E9}',
                 (IconStyle::Signature | IconStyle::Pure, VectorIcon::Back) => '\u{E76B}',
 
                 (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Pin) => {
-                    if active { '\u{E840}' } else { '\u{E718}' }
+                    if active {
+                        '\u{E840}'
+                    } else {
+                        '\u{E718}'
+                    }
                 }
                 (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Refresh) => '\u{E895}',
                 (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Settings) => '\u{E9E9}',
                 (IconStyle::Graphite | IconStyle::Pro, VectorIcon::Back) => '\u{E72B}',
 
                 (IconStyle::Orbit, VectorIcon::Pin) => {
-                    if active { '\u{E841}' } else { '\u{E840}' }
+                    if active {
+                        '\u{E841}'
+                    } else {
+                        '\u{E840}'
+                    }
                 }
                 (IconStyle::Orbit, VectorIcon::Refresh) => '\u{E895}',
                 (IconStyle::Orbit, VectorIcon::Settings) => '\u{E713}',
@@ -505,7 +531,13 @@ impl Renderer {
                 (IconStyle::Dot, VectorIcon::Settings) => '\u{F0E2}',
                 (IconStyle::Dot, VectorIcon::Refresh) => '\u{E895}',
 
-                (_, VectorIcon::Pin) => if active { '\u{E840}' } else { '\u{E718}' },
+                (_, VectorIcon::Pin) => {
+                    if active {
+                        '\u{E840}'
+                    } else {
+                        '\u{E718}'
+                    }
+                }
                 (_, VectorIcon::Refresh) => '\u{E72C}',
                 (_, VectorIcon::Settings) => '\u{E713}',
                 (_, VectorIcon::Back) => '\u{E72B}',
@@ -650,10 +682,8 @@ impl Renderer {
 
         for ch in text.chars() {
             let id = scaled.glyph_id(ch);
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
+            let glyph = id
+                .with_scale_and_position(PxScale::from(size), ab_glyph::point(caret_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bounds = outlined.px_bounds();
                 outlined.draw(|gx, gy, v| {
@@ -714,10 +744,8 @@ impl Renderer {
             if let Some(p) = prev {
                 caret_x += scaled.kern(p, id);
             }
-            let glyph = id.with_scale_and_position(
-                PxScale::from(size),
-                ab_glyph::point(caret_x, baseline_y),
-            );
+            let glyph = id
+                .with_scale_and_position(PxScale::from(size), ab_glyph::point(caret_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bounds = outlined.px_bounds();
                 outlined.draw(|gx, gy, v| {
@@ -824,8 +852,7 @@ fn draw_decoded_image(pixmap: &mut Pixmap, img: &DecodedImage, dx: i32, dy: i32,
         if py < 0 || py >= ph {
             continue;
         }
-        let sy = ((y as f32 + 0.5) * img.h as f32 / size as f32)
-            .clamp(0.0, (img.h - 1) as f32);
+        let sy = ((y as f32 + 0.5) * img.h as f32 / size as f32).clamp(0.0, (img.h - 1) as f32);
         let sy0 = sy.floor() as u32;
         let sy1 = (sy0 + 1).min(img.h - 1);
         let fy = sy - sy0 as f32;
@@ -835,8 +862,7 @@ fn draw_decoded_image(pixmap: &mut Pixmap, img: &DecodedImage, dx: i32, dy: i32,
             if px < 0 || px >= pw {
                 continue;
             }
-            let sx = ((x as f32 + 0.5) * img.w as f32 / size as f32)
-                .clamp(0.0, (img.w - 1) as f32);
+            let sx = ((x as f32 + 0.5) * img.w as f32 / size as f32).clamp(0.0, (img.w - 1) as f32);
             let sx0 = sx.floor() as u32;
             let sx1 = (sx0 + 1).min(img.w - 1);
             let fx = sx - sx0 as f32;
@@ -918,7 +944,13 @@ pub fn fill_rounded_rect(
         let mut paint = Paint::default();
         paint.set_color(color);
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -949,7 +981,13 @@ pub fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color) 
         let mut paint = Paint::default();
         paint.set_color(color);
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -1123,7 +1161,10 @@ pub fn draw_vector_icon_styled(
             IconStyle::Orbit => {
                 // Orbital ring with orbiting satellite dot
                 stroke_arc(pixmap, 7.5, 0.0, std::f32::consts::TAU, 28);
-                let (sx, sy) = pt(12.0 + 7.5 * (rotation - 0.8).cos(), 12.0 + 7.5 * (rotation - 0.8).sin());
+                let (sx, sy) = pt(
+                    12.0 + 7.5 * (rotation - 0.8).cos(),
+                    12.0 + 7.5 * (rotation - 0.8).sin(),
+                );
                 fill_circle(pixmap, sx, sy, sw * 1.45, color);
                 fill_circle(pixmap, cx, cy, sw * 0.9, color);
             }
@@ -1138,9 +1179,17 @@ pub fn draw_vector_icon_styled(
             }
             IconStyle::Terminal => {
                 // Sharp angular box-loop refresh
-                stroke_poly(pixmap, &[(18.5, 9.0), (18.5, 5.5), (5.5, 5.5), (5.5, 12.0)], false);
+                stroke_poly(
+                    pixmap,
+                    &[(18.5, 9.0), (18.5, 5.5), (5.5, 5.5), (5.5, 12.0)],
+                    false,
+                );
                 stroke_poly(pixmap, &[(16.2, 7.2), (18.5, 9.5), (20.8, 7.2)], false);
-                stroke_poly(pixmap, &[(5.5, 15.0), (5.5, 18.5), (18.5, 18.5), (18.5, 12.0)], false);
+                stroke_poly(
+                    pixmap,
+                    &[(5.5, 15.0), (5.5, 18.5), (18.5, 18.5), (18.5, 12.0)],
+                    false,
+                );
                 stroke_poly(pixmap, &[(3.2, 16.8), (5.5, 14.5), (7.8, 16.8)], false);
             }
             _ => {
@@ -1152,8 +1201,16 @@ pub fn draw_vector_icon_styled(
         VectorIcon::Settings => match style {
             IconStyle::Signature | IconStyle::Pure => {
                 // Minimalist 2-line / 3-line Lucide sliders
-                let ys = if style == IconStyle::Pure { &[8.5, 15.5][..] } else { &[6.5, 12.0, 17.5][..] };
-                let ks = if style == IconStyle::Pure { &[15.5, 8.5][..] } else { &[15.5, 8.5, 14.0][..] };
+                let ys = if style == IconStyle::Pure {
+                    &[8.5, 15.5][..]
+                } else {
+                    &[6.5, 12.0, 17.5][..]
+                };
+                let ks = if style == IconStyle::Pure {
+                    &[15.5, 8.5][..]
+                } else {
+                    &[15.5, 8.5, 14.0][..]
+                };
                 for (&y, &k) in ys.iter().zip(ks.iter()) {
                     stroke_poly(pixmap, &[(4.5, y), (k - 2.2, y)], false);
                     stroke_poly(pixmap, &[(k + 2.2, y), (19.5, y)], false);
@@ -1194,7 +1251,11 @@ pub fn draw_vector_icon_styled(
                 // Nothing OS 3x3 precision dot matrix
                 for r in -1..=1 {
                     for c in -1..=1 {
-                        let rad = if r == 0 && c == 0 { sw * 0.55 } else { sw * 0.85 };
+                        let rad = if r == 0 && c == 0 {
+                            sw * 0.55
+                        } else {
+                            sw * 0.85
+                        };
                         fill_circle(
                             pixmap,
                             cx + c as f32 * size * 0.25,
@@ -1225,7 +1286,17 @@ pub fn draw_vector_icon_styled(
         VectorIcon::Pin => match style {
             IconStyle::Signature | IconStyle::Pure => {
                 // Sleek Lucide Bookmark-Pin
-                stroke_poly(pixmap, &[(7.0, 4.5), (17.0, 4.5), (17.0, 19.5), (12.0, 15.8), (7.0, 19.5)], true);
+                stroke_poly(
+                    pixmap,
+                    &[
+                        (7.0, 4.5),
+                        (17.0, 4.5),
+                        (17.0, 19.5),
+                        (12.0, 15.8),
+                        (7.0, 19.5),
+                    ],
+                    true,
+                );
             }
             IconStyle::Graphite | IconStyle::Orbit => {
                 // Minimalist target-lock pin (circle + center dot)
@@ -1240,13 +1311,28 @@ pub fn draw_vector_icon_styled(
             }
             IconStyle::Terminal => {
                 // Sharp geometric diamond lock
-                stroke_poly(pixmap, &[(12.0, 4.2), (19.2, 12.0), (12.0, 19.8), (4.8, 12.0)], true);
+                stroke_poly(
+                    pixmap,
+                    &[(12.0, 4.2), (19.2, 12.0), (12.0, 19.8), (4.8, 12.0)],
+                    true,
+                );
                 fill_circle(pixmap, cx, cy, size * (1.7 / 24.0), color);
             }
             IconStyle::Pro | IconStyle::Fluent => {
                 // Clean Lucide upright pushpin
                 stroke_poly(pixmap, &[(8.5, 4.5), (15.5, 4.5)], false);
-                stroke_poly(pixmap, &[(9.5, 4.5), (9.5, 10.0), (6.5, 13.5), (17.5, 13.5), (14.5, 10.0), (14.5, 4.5)], false);
+                stroke_poly(
+                    pixmap,
+                    &[
+                        (9.5, 4.5),
+                        (9.5, 10.0),
+                        (6.5, 13.5),
+                        (17.5, 13.5),
+                        (14.5, 10.0),
+                        (14.5, 4.5),
+                    ],
+                    false,
+                );
                 stroke_poly(pixmap, &[(12.0, 13.5), (12.0, 20.0)], false);
             }
         },

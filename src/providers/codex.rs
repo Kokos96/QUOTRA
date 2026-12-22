@@ -40,8 +40,8 @@ impl CodexProvider {
 
     fn read_credentials() -> Result<(String, Option<String>)> {
         let path = Self::auth_path()?;
-        let content = std::fs::read_to_string(&path)
-            .context("Не вдалося прочитати .codex/auth.json")?;
+        let content =
+            std::fs::read_to_string(&path).context("Не вдалося прочитати .codex/auth.json")?;
         let auth: CodexAuthFile = serde_json::from_str(&content)?;
         let tokens = auth
             .tokens
@@ -125,8 +125,8 @@ fn parse_window(w: &RateWindow, id: &str, default_label: &str) -> Option<QuotaWi
 }
 
 pub fn parse_wham_usage(json: &str) -> Result<QuotaInfo> {
-    let resp: WhamUsageResponse = serde_json::from_str(json)
-        .map_err(|e| anyhow!("Некоректний JSON від Codex API: {}", e))?;
+    let resp: WhamUsageResponse =
+        serde_json::from_str(json).map_err(|e| anyhow!("Некоректний JSON від Codex API: {}", e))?;
     let Some(rl) = resp.rate_limit else {
         return Ok(QuotaInfo {
             account_scope: None,
@@ -401,7 +401,8 @@ mod tests {
         assert_eq!(info_m.status, AvailabilityStatus::QuotaUnavailable);
         assert!(info_m.windows.is_empty());
 
-        let null_val = r#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":null}}}"#;
+        let null_val =
+            r#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":null}}}"#;
         let info_n = parse_wham_usage(null_val).unwrap();
         assert_eq!(info_n.status, AvailabilityStatus::QuotaUnavailable);
         assert!(info_n.windows.is_empty());

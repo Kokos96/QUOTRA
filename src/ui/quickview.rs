@@ -24,12 +24,22 @@ pub fn render_quickview_pixmap(
     let mut pixmap = Pixmap::new(w, h)?;
     let wf = w as f32;
     let hf = h as f32;
-    let r = (ThemePalette::effective_panel_radius(config.style_preset, config.radius_override) * 0.85)
+    let r = (ThemePalette::effective_panel_radius(config.style_preset, config.radius_override)
+        * 0.85)
         .max(4.0)
         * s;
 
     fill_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, r, palette.bg);
-    stroke_rounded_rect(&mut pixmap, 1.0, 1.0, wf - 2.0, hf - 2.0, r, 1.0, palette.border);
+    stroke_rounded_rect(
+        &mut pixmap,
+        1.0,
+        1.0,
+        wf - 2.0,
+        hf - 2.0,
+        r,
+        1.0,
+        palette.border,
+    );
 
     let pad = 11.0 * s;
     renderer.draw_logo(
@@ -125,7 +135,13 @@ pub fn render_quickview_pixmap(
                 None => "—".into(),
             };
             let pw = renderer.measure_text(&ptxt, 15.0 * s, true);
-            fill_circle(&mut pixmap, wf - pad - pw - 9.0 * s, y + 15.0 * s, 2.8 * s, col);
+            fill_circle(
+                &mut pixmap,
+                wf - pad - pw - 9.0 * s,
+                y + 15.0 * s,
+                2.8 * s,
+                col,
+            );
             renderer.draw_text(
                 &mut pixmap,
                 &ptxt,

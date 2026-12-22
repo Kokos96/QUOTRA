@@ -105,7 +105,10 @@ fn atomic_replace_file(src: &Path, dst: &Path) -> Result<()> {
 
     fn wide(p: &Path) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
-        p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     let src_w = wide(src);
@@ -134,8 +137,13 @@ fn atomic_replace_file(src: &Path, dst: &Path) -> Result<()> {
 
 #[cfg(not(windows))]
 fn atomic_replace_file(src: &Path, dst: &Path) -> Result<()> {
-    fs::rename(src, dst)
-        .with_context(|| format!("Failed to atomically rename {} -> {}", src.display(), dst.display()))
+    fs::rename(src, dst).with_context(|| {
+        format!(
+            "Failed to atomically rename {} -> {}",
+            src.display(),
+            dst.display()
+        )
+    })
 }
 
 fn read_and_parse_bounded<T: DeserializeOwned>(path: &Path) -> Result<T> {
@@ -149,7 +157,10 @@ fn read_snapshot<T: DeserializeOwned>(path: &Path) -> Result<(T, String)> {
         return Err(anyhow!("Empty JSON file"));
     }
     if meta.len() > MAX_JSON_FILE_BYTES {
-        return Err(anyhow!("JSON file exceeds {} byte safety cap", MAX_JSON_FILE_BYTES));
+        return Err(anyhow!(
+            "JSON file exceeds {} byte safety cap",
+            MAX_JSON_FILE_BYTES
+        ));
     }
     let mut content = String::new();
     file.take(MAX_JSON_FILE_BYTES + 1)
@@ -245,7 +256,10 @@ mod tests {
     fn test_atomic_save_and_reload_leaves_no_tmp() {
         let dir = unique_test_dir("atomic");
         let path = dir.join("state.json");
-        let s1 = DummyState { count: 42, name: "alpha".into() };
+        let s1 = DummyState {
+            count: 42,
+            name: "alpha".into(),
+        };
         atomic_write_json(&path, &s1, true).unwrap();
 
         let loaded = load_json_with_recovery::<DummyState>(&path);
@@ -266,8 +280,14 @@ mod tests {
         let dir = unique_test_dir("corrupt");
         let path = dir.join("history.json");
 
-        let v1 = DummyState { count: 10, name: "v1".into() };
-        let v2 = DummyState { count: 20, name: "v2".into() };
+        let v1 = DummyState {
+            count: 10,
+            name: "v1".into(),
+        };
+        let v2 = DummyState {
+            count: 20,
+            name: "v2".into(),
+        };
         atomic_write_json(&path, &v1, false).unwrap();
         atomic_write_json(&path, &v2, false).unwrap(); // creates .bak with v1
 
@@ -372,8 +392,14 @@ mod tests {
         let dir = unique_test_dir("preserve_bak");
         let path = dir.join("config.json");
 
-        let v1 = DummyState { count: 11, name: "good_v1".into() };
-        let v2 = DummyState { count: 22, name: "good_v2".into() };
+        let v1 = DummyState {
+            count: 11,
+            name: "good_v1".into(),
+        };
+        let v2 = DummyState {
+            count: 22,
+            name: "good_v2".into(),
+        };
         atomic_write_json(&path, &v1, true).unwrap();
         atomic_write_json(&path, &v2, true).unwrap(); // .bak now holds v1
 
@@ -381,7 +407,10 @@ mod tests {
         fs::write(&path, "{broken_json").unwrap();
 
         // Saving a new valid state must NOT copy "{broken_json" over valid .bak
-        let v3 = DummyState { count: 33, name: "good_v3".into() };
+        let v3 = DummyState {
+            count: 33,
+            name: "good_v3".into(),
+        };
         atomic_write_json(&path, &v3, true).unwrap();
 
         let bak_loaded = read_and_parse_bounded::<DummyState>(&backup_path(&path)).unwrap();
@@ -427,7 +456,10 @@ mod tests {
 
         let dir = unique_test_dir("win_locked");
         let path = dir.join("locked.json");
-        let v1 = DummyState { count: 7, name: "original".into() };
+        let v1 = DummyState {
+            count: 7,
+            name: "original".into(),
+        };
         atomic_write_json(&path, &v1, true).unwrap();
 
         // Hold an exclusive lock (share_mode = 0) on the target file
@@ -438,9 +470,15 @@ mod tests {
             .open(&path)
             .unwrap();
 
-        let v2 = DummyState { count: 8, name: "blocked".into() };
+        let v2 = DummyState {
+            count: 8,
+            name: "blocked".into(),
+        };
         let res = atomic_write_json(&path, &v2, true);
-        assert!(res.is_err(), "Write to exclusively locked Windows file must fail cleanly");
+        assert!(
+            res.is_err(),
+            "Write to exclusively locked Windows file must fail cleanly"
+        );
 
         drop(_lock);
 
