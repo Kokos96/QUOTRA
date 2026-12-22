@@ -32,13 +32,6 @@ pub(super) fn sync_hotkey(app: &mut SharedState) {
     }
 }
 
-pub(super) fn notify_ui(hwnd_raw: isize) {
-    unsafe {
-        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-        let _ = PostMessageW(hwnd, WM_APP_DATA_UPDATED, WPARAM(0), LPARAM(0));
-    }
-}
-
 pub(super) fn show_context_menu(hwnd: HWND) {
     let (mode_lbl, is_auto) = APP.with(|cell| {
         cell.try_borrow()
@@ -98,36 +91,34 @@ pub(super) fn show_context_menu(hwnd: HWND) {
 
         match cmd.0 as u32 {
             CMD_REFRESH => trigger_refresh(),
-            CMD_CYCLE_MODE => {
-                APP.with(|cell| {
-                    if let Ok(mut b) = cell.try_borrow_mut() {
-                        if let Some(app) = b.as_mut() {
-                            app.config.cycle_display_mode();
-                            app.config.save();
-                        }
-                    }
-                });
-                redraw_pill();
-                redraw_flyout();
-            }
-            CMD_AUTOSTART => {
-                APP.with(|cell| {
-                    if let Ok(mut b) = cell.try_borrow_mut() {
-                        if let Some(app) = b.as_mut() {
-                            let next = !app.config.autostart;
-                            if set_autostart(next) {
-                                app.config.autostart = next;
-                                app.config.save();
-                            }
-                        }
-                    }
-                });
-                redraw_flyout();
-            }
+            CMD_CYCLE_MODE => handle_flyout_action(FlyoutAction::CycleDisplayMode),
+            CMD_AUTOSTART => handle_flyout_action(FlyoutAction::ToggleAutostart),
             CMD_QUIT => {
                 let _ = DestroyWindow(hwnd);
             }
             _ => {}
+        }
+    }
+}
+
+/// A borrowed destination, never an owning window handle. Serialize invalidation
+/// with asynchronous posts only. Never send a synchronous message under this lock.
+#[derive(Clone)]
+pub(super) struct Endpoint(Arc<std::sync::Mutex<Option<isize>>>);
+impl Endpoint {
+    pub(super) fn new(hwnd: HWND) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Some(hwnd.0 as isize))))
+    }
+    pub(super) fn close(&self) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+    pub(super) fn post(&self, msg: u32) {
+        let guard = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(raw) = *guard {
+            // SAFETY: WM_DESTROY invalidates the endpoint under this lock. No pointer payload.
+            if unsafe { PostMessageW(HWND(raw as *mut _), msg, WPARAM(0), LPARAM(0)) }.is_err() {
+                eprintln!("UI notification failed");
+            }
         }
     }
 }

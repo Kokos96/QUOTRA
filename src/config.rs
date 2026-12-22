@@ -273,11 +273,9 @@ impl AppConfig {
         cfg
     }
 
-    pub fn save(&self) {
-        if let Some(dir) = Self::data_dir() {
-            let path = dir.join("config.json");
-            let _ = crate::storage::atomic_write_json(&path, self, true);
-        }
+    pub fn save(&self) -> anyhow::Result<()> {
+        let dir = Self::data_dir().ok_or_else(|| anyhow::anyhow!("Data directory unavailable"))?;
+        crate::storage::atomic_write_json(&dir.join("config.json"), self, true)
     }
 
     pub fn load_cache() -> Vec<QuotaInfo> {
@@ -297,11 +295,9 @@ impl AppConfig {
         cached
     }
 
-    pub fn save_cache(quotas: &Vec<QuotaInfo>) {
-        if let Some(dir) = Self::data_dir() {
-            let path = dir.join("cache.json");
-            let _ = crate::storage::atomic_write_json(&path, quotas, false);
-        }
+    pub fn save_cache(quotas: &Vec<QuotaInfo>) -> anyhow::Result<()> {
+        let dir = Self::data_dir().ok_or_else(|| anyhow::anyhow!("Data directory unavailable"))?;
+        crate::storage::atomic_write_json(&dir.join("cache.json"), quotas, false)
     }
 
     pub fn cycle_refresh_interval(&mut self) {

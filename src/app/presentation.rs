@@ -103,8 +103,8 @@ pub(super) fn ensure_anim_timer() {
             return None;
         };
         let app = b.as_mut()?;
-        if !app.anim_running {
-            app.anim_running = true;
+        if !app.animation.anim_running {
+            app.animation.anim_running = true;
             return Some(app.pill_hwnd);
         }
         None
@@ -124,8 +124,8 @@ pub(super) fn stop_anim_timer() {
             return None;
         };
         let app = b.as_mut()?;
-        if app.anim_running {
-            app.anim_running = false;
+        if app.animation.anim_running {
+            app.animation.anim_running = false;
             return Some(app.pill_hwnd);
         }
         None
@@ -149,14 +149,14 @@ pub(super) fn redraw_flyout() {
         let anchor = app.last_anchor?;
         let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
         let filtered = app.config.filter_and_order_quotas(&raw);
-        let snapshot = if let Some(ts) = app.tween_started_at {
+        let snapshot = if let Some(ts) = app.animation.tween_started_at {
             let p = (ts.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
             if p >= 1.0 {
-                app.tween_started_at = None;
-                app.tween_from = filtered.clone();
+                app.animation.tween_started_at = None;
+                app.animation.tween_from = filtered.clone();
                 filtered
             } else {
-                interpolate_quotas(&app.tween_from, &filtered, p)
+                interpolate_quotas(&app.animation.tween_from, &filtered, p)
             }
         } else {
             filtered
@@ -167,14 +167,14 @@ pub(super) fn redraw_flyout() {
             .read()
             .map(|u| u.clone())
             .unwrap_or(UpdateState::Idle);
-        let is_ref = app.refreshing.load(Ordering::Relaxed);
+        let is_ref = app.refresh.active.load(Ordering::Relaxed);
 
         // Smooth 180ms ease-out-cubic open slide + fade
-        let (mut alpha, slide_y) = if let Some(t0) = app.flyout_opened_at {
+        let (mut alpha, slide_y) = if let Some(t0) = app.animation.flyout_opened_at {
             let p = (t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
             let ease = 1.0 - (1.0 - p).powi(3);
             if p >= 1.0 {
-                app.flyout_opened_at = None;
+                app.animation.flyout_opened_at = None;
             }
             let a = (ease * 255.0).round() as u8;
             let dy = ((1.0 - ease) * 12.0 * anchor.dpi_scale).round() as i32;
@@ -184,14 +184,15 @@ pub(super) fn redraw_flyout() {
         };
 
         // Smooth 150ms horizontal screen transition slide + fade
-        let slide_x = if let Some(tv) = app.view_changed_at {
+        let slide_x = if let Some(tv) = app.animation.view_changed_at {
             let p = (tv.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
             let ease = 1.0 - (1.0 - p).powi(3);
             if p >= 1.0 {
-                app.view_changed_at = None;
+                app.animation.view_changed_at = None;
             }
             alpha = alpha.min(((0.45 + 0.55 * ease) * 255.0).round() as u8);
-            ((1.0 - ease) * 14.0 * anchor.dpi_scale * app.view_slide_dir as f32).round() as i32
+            ((1.0 - ease) * 14.0 * anchor.dpi_scale * app.animation.view_slide_dir as f32).round()
+                as i32
         } else {
             0
         };
@@ -211,7 +212,7 @@ pub(super) fn redraw_flyout() {
             app.flyout_pressed.as_ref(),
             &upd_snap,
             app.backup_note.as_deref(),
-            app.refresh_angle,
+            app.animation.refresh_angle,
             slide_x,
             slide_y,
         );
@@ -235,7 +236,7 @@ pub(super) fn toggle_flyout() {
         };
         app.flyout_open = !app.flyout_open;
         if app.flyout_open {
-            app.flyout_opened_at = Some(std::time::Instant::now());
+            app.animation.flyout_opened_at = Some(std::time::Instant::now());
             // Subtle bar grow animation from 75% of current values on open!
             let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
             let mut zeroed = app.config.filter_and_order_quotas(&raw);
@@ -244,12 +245,12 @@ pub(super) fn toggle_flyout() {
                     w.remaining_percent *= 0.65;
                 }
             }
-            app.tween_from = zeroed;
-            app.tween_started_at = Some(std::time::Instant::now());
+            app.animation.tween_from = zeroed;
+            app.animation.tween_started_at = Some(std::time::Instant::now());
         } else {
-            app.flyout_opened_at = None;
-            app.view_changed_at = None;
-            app.tween_started_at = None;
+            app.animation.flyout_opened_at = None;
+            app.animation.view_changed_at = None;
+            app.animation.tween_started_at = None;
             app.view = FlyoutView::Overview;
             app.flyout_hover = None;
             app.flyout_pressed = None;

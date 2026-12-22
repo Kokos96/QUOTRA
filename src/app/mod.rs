@@ -2,9 +2,9 @@ use crate::config::{set_autostart, AppConfig};
 use crate::history::UsageHistory;
 use crate::notifications::{show_windows_toast, NotificationEngine};
 use crate::providers::{
-    antigravity::AntigravityProvider, codex::CodexProvider, AvailabilityStatus, QuotaInfo,
-    QuotaProvider,
+    antigravity::AntigravityProvider, codex::CodexProvider, QuotaInfo, QuotaProvider,
 };
+use crate::runtime::Refresh;
 use crate::ui::flyout::win::{apply_flyout, prepare_flyout};
 use crate::ui::flyout::{FlyoutAction, FlyoutLayout, FlyoutView, SettingsTab};
 use crate::ui::quickview::win::{apply_quickview, prepare_quickview};
@@ -13,11 +13,7 @@ use crate::ui::taskbar::win::{apply_taskbar_pill, prepare_taskbar_pill};
 use crate::ui::taskbar::{PillInteraction, TaskbarAnchor};
 use crate::updater::{check_latest_release, open_releases_page, open_url, UpdateState};
 use std::cell::RefCell;
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, RwLock,
-};
-use tokio::sync::Notify;
+use std::sync::{atomic::Ordering, Arc, RwLock};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,

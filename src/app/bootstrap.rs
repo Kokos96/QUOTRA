@@ -135,10 +135,11 @@ pub(crate) fn run() {
         let quotas = Arc::new(RwLock::new(cached.clone()));
         let history = Arc::new(crate::history::HistoryStore::new(UsageHistory::load()));
         let update_state = Arc::new(RwLock::new(UpdateState::Idle));
-        let refresh_notify = Arc::new(Notify::new());
-        let refresh_interval = Arc::new(AtomicU64::new(config.refresh_interval_secs));
-        let history_enabled = Arc::new(AtomicBool::new(config.history_enabled));
-        let refreshing = Arc::new(AtomicBool::new(false));
+        let refresh = Arc::new(Refresh::new(
+            config.refresh_interval_secs,
+            config.history_enabled,
+        ));
+        let endpoint = Endpoint::new(pill_hwnd);
         let initial_view = if config.onboarding_done {
             FlyoutView::Overview
         } else {
@@ -149,11 +150,10 @@ pub(crate) fn run() {
             quotas: quotas.clone(),
             history: history.clone(),
             update_state,
-            refresh_notify: refresh_notify.clone(),
-            refresh_interval: refresh_interval.clone(),
-            history_enabled: history_enabled.clone(),
-            refreshing: refreshing.clone(),
+            refresh: refresh.clone(),
+            endpoint: endpoint.clone(),
             config,
+            pending_save: false,
             hotkey_registered: false,
             renderer: Renderer::new(),
             notif_engine: NotificationEngine::default(),
@@ -170,14 +170,12 @@ pub(crate) fn run() {
             flyout_pressed: None,
             flyout_layout: FlyoutLayout::default(),
             last_anchor: None,
-            flyout_opened_at: None,
-            view_changed_at: None,
-            view_slide_dir: 1,
-            tween_from: cached,
-            tween_started_at: None,
+            animation: Animation {
+                view_slide_dir: 1,
+                tween_from: cached,
+                ..Default::default()
+            },
             backup_note: None,
-            refresh_angle: 0.0,
-            anim_running: false,
         };
 
         sync_hotkey(&mut state);
@@ -191,20 +189,15 @@ pub(crate) fn run() {
             return;
         }
 
-        spawn_poller(
-            pill_hwnd.0 as isize,
-            quotas,
-            history,
-            refresh_notify,
-            refresh_interval,
-            history_enabled,
-            refreshing,
-        );
+        spawn_poller(endpoint.clone(), quotas, history, refresh.clone());
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        endpoint.close();
+        refresh.stop();
+        APP.with(|c| c.take());
     }
 }

@@ -126,7 +126,7 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                     return (Vec::new(), false);
                 };
                 let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-                let is_ref = app.refreshing.load(Ordering::Relaxed);
+                let is_ref = app.refresh.active.load(Ordering::Relaxed);
                 let mut toasts = Vec::new();
                 if !is_ref && !raw.is_empty() {
                     let toasts_on = app.config.notifications_enabled && !app.config.quiet_mode;
@@ -134,12 +134,12 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                         .notif_engine
                         .evaluate(&raw, toasts_on, app.config.language);
                     if app.flyout_open {
-                        app.tween_started_at = Some(std::time::Instant::now());
+                        app.animation.tween_started_at = Some(std::time::Instant::now());
                     } else {
-                        app.tween_from = app.config.filter_and_order_quotas(&raw);
+                        app.animation.tween_from = app.config.filter_and_order_quotas(&raw);
                     }
                 }
-                let need = app.flyout_open && (is_ref || app.tween_started_at.is_some());
+                let need = app.flyout_open && (is_ref || app.animation.tween_started_at.is_some());
                 (toasts, need)
             });
             for toast in &toasts {
@@ -166,20 +166,21 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                     };
                     let Some(app) = b.as_mut() else { return false };
                     if !app.flyout_open {
-                        app.flyout_opened_at = None;
-                        app.view_changed_at = None;
-                        app.tween_started_at = None;
+                        app.animation.flyout_opened_at = None;
+                        app.animation.view_changed_at = None;
+                        app.animation.tween_started_at = None;
                         return false;
                     }
-                    let is_ref = app.refreshing.load(Ordering::Relaxed);
+                    let is_ref = app.refresh.active.load(Ordering::Relaxed);
                     if is_ref {
-                        app.refresh_angle = (app.refresh_angle + 0.22) % std::f32::consts::TAU;
+                        app.animation.refresh_angle =
+                            (app.animation.refresh_angle + 0.22) % std::f32::consts::TAU;
                     } else {
-                        app.refresh_angle = 0.0;
+                        app.animation.refresh_angle = 0.0;
                     }
-                    app.flyout_opened_at.is_some()
-                        || app.view_changed_at.is_some()
-                        || app.tween_started_at.is_some()
+                    app.animation.flyout_opened_at.is_some()
+                        || app.animation.view_changed_at.is_some()
+                        || app.animation.tween_started_at.is_some()
                         || is_ref
                 });
                 redraw_flyout();
@@ -201,6 +202,14 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            APP.with(|c| {
+                if let Ok(b) = c.try_borrow() {
+                    if let Some(app) = b.as_ref() {
+                        app.endpoint.close();
+                        app.refresh.stop();
+                    }
+                }
+            });
             crate::notifications::remove_windows_toast(hwnd);
             let _ = KillTimer(hwnd, TIMER_SYNC_ID);
             let _ = KillTimer(hwnd, TIMER_ANIM_ID);

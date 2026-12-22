@@ -5,6 +5,7 @@ pub mod i18n;
 pub mod notifications;
 pub mod privacy;
 pub mod providers;
+pub mod runtime;
 pub mod storage;
 pub mod ui;
 pub mod updater;
