@@ -39,19 +39,33 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
           rustup override set "$RUST_VERSION"
 
+      - name: Install native MinGW tools
+        if: runner.os == 'Windows'
+        id: mingw
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
       - name: Prepare native x64 GNU toolchain and resource compiler
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.mingw.outputs.msys2-location }}
         run: |
           $toolchain = "$env:RUST_VERSION-x86_64-pc-windows-gnu"
           rustup toolchain install $toolchain --profile minimal --component rustfmt,clippy
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup override set $toolchain
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $bin = @('C:\msys64\mingw64\bin', 'C:\msys64\ucrt64\bin', 'C:\mingw64\bin') |
-            Where-Object { Test-Path (Join-Path $_ 'x86_64-w64-mingw32-windres.exe') } |
-            Select-Object -First 1
-          if (!$bin) { throw 'Missing MinGW x64 windres' }
+          $bin = Join-Path $env:MSYS_ROOT 'mingw64/bin'
+          $windres = Join-Path $bin 'x86_64-w64-mingw32-windres.exe'
+          # MSYS2 may ship the native compiler under its unprefixed name.
+          if (!(Test-Path -LiteralPath $windres)) {
+            Copy-Item -LiteralPath (Join-Path $bin 'windres.exe') -Destination $windres
+          }
+          & $windres --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $bin >> $env:GITHUB_PATH
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
