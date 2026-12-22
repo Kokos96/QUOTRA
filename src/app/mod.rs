@@ -45,6 +45,7 @@ const WM_APP_UPDATE_CHECKED: u32 = WM_APP + 2;
 const WM_APP_CSV: u32 = WM_APP + 3;
 const WM_APP_BACKUP: u32 = WM_APP + 4;
 const WM_APP_HISTORY: u32 = WM_APP + 5;
+const WM_APP_REFRESHING: u32 = WM_APP + 6;
 const TIMER_SYNC_ID: usize = 1;
 const TIMER_ANIM_ID: usize = 2;
 const TIMER_HOVER_ID: usize = 3;

@@ -2,6 +2,7 @@ use crate::config::AppConfig;
 use crate::providers::QuotaInfo;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistorySample {
@@ -22,7 +23,7 @@ pub struct UsageHistory {
 /// Concurrent edits are coalesced by the current writer. Neither snapshot readers
 /// nor a user clearing history have to wait for a disk operation.
 pub struct HistoryStore {
-    data: std::sync::RwLock<UsageHistory>,
+    data: std::sync::RwLock<Arc<UsageHistory>>,
     // Guarded by data's write lock. Cell would prevent sharing between threads.
     writing: std::sync::atomic::AtomicBool,
     dirty: std::sync::atomic::AtomicBool,
@@ -31,13 +32,13 @@ pub struct HistoryStore {
 impl HistoryStore {
     pub fn new(history: UsageHistory) -> Self {
         Self {
-            data: std::sync::RwLock::new(history),
+            data: std::sync::RwLock::new(Arc::new(history)),
             writing: false.into(),
             dirty: false.into(),
         }
     }
 
-    pub fn read(&self) -> std::sync::LockResult<std::sync::RwLockReadGuard<'_, UsageHistory>> {
+    pub fn read(&self) -> std::sync::LockResult<std::sync::RwLockReadGuard<'_, Arc<UsageHistory>>> {
         self.data.read()
     }
 
@@ -54,7 +55,7 @@ impl HistoryStore {
         };
         let mut snapshot = {
             let mut data = lock()?;
-            change(&mut data);
+            change(Arc::make_mut(&mut data));
             if self.writing.swap(true, Relaxed) {
                 self.dirty.store(true, Relaxed);
                 return Ok(());

@@ -8,7 +8,7 @@ use crate::ui::theme::{QuotaLevel, StylePreset, ThemeMode, ThemePalette};
 use std::f32::consts::PI;
 use tiny_skia::{Color, Pixmap};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TaskbarAnchor {
     pub x: i32,
     pub y: i32,
@@ -809,18 +809,30 @@ pub mod win {
         }
     }
 
+    pub struct PillFrame {
+        pub anchor: TaskbarAnchor,
+        pub light: bool,
+        pub width_dip: f32,
+        pub pixmap: Option<tiny_skia::Pixmap>,
+    }
+
     pub fn prepare_taskbar_pill(
         renderer: &Renderer,
         quotas: &[QuotaInfo],
         config: &AppConfig,
         interaction: PillInteraction,
-    ) -> Option<(TaskbarAnchor, Option<tiny_skia::Pixmap>)> {
+    ) -> Option<PillFrame> {
         let desired_w_dip =
             measure_pill_width_dip(renderer, quotas, config.display_mode, config.style_preset);
         let anchor = compute_anchor(desired_w_dip, config.x_offset)?;
 
         if !anchor.visible {
-            return Some((anchor, None));
+            return Some(PillFrame {
+                anchor,
+                light: false,
+                width_dip: desired_w_dip,
+                pixmap: None,
+            });
         }
 
         let light_taskbar = system_taskbar_uses_light_theme();
@@ -836,7 +848,12 @@ pub mod win {
             anchor.dpi_scale,
         );
 
-        Some((anchor, pixmap))
+        Some(PillFrame {
+            anchor,
+            light: light_taskbar,
+            width_dip: desired_w_dip,
+            pixmap,
+        })
     }
 
     pub fn apply_taskbar_pill(

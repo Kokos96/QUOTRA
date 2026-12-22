@@ -86,6 +86,24 @@ pub(super) fn hide_quickview() {
     }
 }
 
+// Keep the one-second shell and theme checks. Content changes and
+// Explorer restarts still invalidate the pill immediately via redraw_pill.
+pub(super) fn sync_pill() {
+    let previous = APP.with(|cell| {
+        let b = cell.try_borrow().ok()?;
+        let app = b.as_ref()?;
+        Some((app.last_anchor?, app.pill_metrics?, app.config.x_offset))
+    });
+    if let Some((anchor, (width, light), offset)) = previous {
+        if crate::ui::taskbar::win::compute_anchor(width, offset) == Some(anchor)
+            && (!anchor.visible || crate::ui::theme::system_taskbar_uses_light_theme() == light)
+        {
+            return;
+        }
+    }
+    redraw_pill();
+}
+
 pub(super) fn redraw_pill() {
     let prepared = APP.with(|cell| {
         let Ok(mut borrow) = cell.try_borrow_mut() else {
@@ -96,12 +114,14 @@ pub(super) fn redraw_pill() {
         let interaction = current_pill_interaction(app);
         let renderer = app.renderer.clone();
         let config = app.config.clone();
+        app.pill_metrics = None;
         drop(borrow);
-        let (anchor, pixmap) = prepare_taskbar_pill(&renderer, &snapshot, &config, interaction)?;
+        let frame = prepare_taskbar_pill(&renderer, &snapshot, &config, interaction)?;
         let mut state = cell.try_borrow_mut().ok()?;
         let app = state.as_mut()?;
-        app.last_anchor = Some(anchor);
-        Some((app.pill_hwnd, anchor, pixmap))
+        app.last_anchor = Some(frame.anchor);
+        app.pill_metrics = Some((frame.width_dip, frame.light));
+        Some((app.pill_hwnd, frame.anchor, frame.pixmap))
     });
 
     if let Some((hwnd, anchor, pixmap)) = prepared {

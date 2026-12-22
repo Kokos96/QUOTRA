@@ -95,10 +95,42 @@ impl ProviderIcon {
     }
 }
 
+// The two 1024px logos have long runs of identical RGBA pixels. Keep
+// exact colors for arbitrary DPI, without retaining two 4 MiB buffers.
+enum Pixels {
+    Raw(Vec<u8>),
+    Runs(Vec<(u32, [u8; 4])>),
+}
+impl Pixels {
+    fn compact(bytes: Vec<u8>) -> Self {
+        let mut runs: Vec<(u32, [u8; 4])> = Vec::new();
+        for (index, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            if let Some((end, prev)) = runs.last_mut() {
+                if prev == pixel {
+                    *end += 1;
+                    continue;
+                }
+            }
+            runs.push((index as u32 + 1, *pixel));
+            if runs.len() * 8 >= bytes.len() {
+                return Self::Raw(bytes);
+            }
+        }
+        Self::Runs(runs)
+    }
+    fn at(&self, index: usize) -> [f32; 4] {
+        let pixel = match self {
+            Self::Raw(raw) => raw.as_chunks::<4>().0[index],
+            Self::Runs(runs) => runs[runs.partition_point(|(end, _)| *end <= index as u32)].1,
+        };
+        pixel.map(f32::from)
+    }
+}
+
 struct DecodedImage {
     w: u32,
     h: u32,
-    rgba: Vec<u8>,
+    rgba: Pixels,
 }
 
 impl DecodedImage {
@@ -110,13 +142,17 @@ impl DecodedImage {
                 Self {
                     w,
                     h,
-                    rgba: rgba.into_raw(),
+                    rgba: if w == 1024 && h == 1024 {
+                        Pixels::compact(rgba.into_raw())
+                    } else {
+                        Pixels::Raw(rgba.into_raw())
+                    },
                 }
             }
             Err(_) => Self {
                 w: 0,
                 h: 0,
-                rgba: Vec::new(),
+                rgba: Pixels::Raw(Vec::new()),
             },
         }
     }
@@ -890,15 +926,7 @@ fn draw_decoded_image(pixmap: &mut Pixmap, img: &DecodedImage, dx: i32, dy: i32,
             let sx1 = (sx0 + 1).min(img.w - 1);
             let fx = sx - sx0 as f32;
 
-            let sample = |ux: u32, uy: u32| -> [f32; 4] {
-                let i = ((uy * img.w + ux) * 4) as usize;
-                [
-                    img.rgba[i] as f32,
-                    img.rgba[i + 1] as f32,
-                    img.rgba[i + 2] as f32,
-                    img.rgba[i + 3] as f32,
-                ]
-            };
+            let sample = |ux: u32, uy: u32| -> [f32; 4] { img.rgba.at((uy * img.w + ux) as usize) };
 
             let c00 = sample(sx0, sy0);
             let c10 = sample(sx1, sy0);
@@ -1132,3 +1160,25 @@ pub fn format_absolute_reset(reset_at: Option<DateTime<Utc>>) -> String {
 mod layered;
 #[cfg(windows)]
 pub use layered::{update_layered_window_from_pixmap, update_layered_window_from_pixmap_alpha};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compact_pixels_preserve_alpha_and_run_boundaries() {
+        let raw: Vec<u8> = [
+            [1, 2, 3, 0],
+            [1, 2, 3, 0],
+            [1, 2, 3, 0],
+            [3, 4, 5, 127],
+            [3, 4, 5, 127],
+            [3, 4, 5, 127],
+        ]
+        .concat();
+        let packed = Pixels::compact(raw.clone());
+        assert!(matches!(packed, Pixels::Runs(_)));
+        for (i, pixel) in raw.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(packed.at(i), pixel.map(f32::from));
+        }
+    }
+}

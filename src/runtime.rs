@@ -86,14 +86,14 @@ pub async fn poll(
     timeout: Duration,
     scope: impl Fn() -> Option<String>,
     mut publish: impl FnMut(anyhow::Result<QuotaInfo>, Option<String>),
-    notify: impl Fn(),
+    notify: impl Fn(bool),
 ) {
     let mut events = refresh.requests.subscribe();
     let mut retry = Backoff::default();
     while refresh.running() {
         let before = scope();
         if refresh.active.fetch_add(1, Ordering::AcqRel) == 0 {
-            notify();
+            notify(false);
         }
         let request = tokio::time::timeout(timeout, provider.fetch_quota());
         let outcome = tokio::select! {biased;
@@ -130,7 +130,7 @@ pub async fn poll(
         });
         let cooldown = retry.next(failed, server);
         publish(result, current);
-        notify();
+        notify(true);
         if let Some(wait) = cooldown {
             // Manual requests cannot bypass a provider's cooldown. Split very
             // large server delays into safe chunks instead of overflowing Instant.
@@ -274,7 +274,7 @@ mod concurrency {
                     limit,
                     || None,
                     |_, _| panic!("late result"),
-                    || {}
+                    |_| {}
                 ),
                 poll(
                     &r,
@@ -286,7 +286,7 @@ mod concurrency {
                         delivered.set(true);
                         r.stop();
                     },
-                    || {}
+                    |_| {}
                 )
             );
             assert!(delivered.get() && !r.active());
@@ -306,7 +306,7 @@ mod concurrency {
                     Duration::from_secs(1),
                     || None,
                     |_, _| tx.send(()).unwrap(),
-                    || {}
+                    |_| {}
                 ),
                 async {
                     while !r.active() {
@@ -344,7 +344,7 @@ mod concurrency {
                         timed_out.set(true);
                         r.request();
                     },
-                    || {}
+                    |_| {}
                 ),
                 poll(
                     &r,
@@ -355,7 +355,7 @@ mod concurrency {
                         assert!(v.is_ok());
                         r.stop();
                     },
-                    || {}
+                    |_| {}
                 )
             );
             assert!(timed_out.get());
@@ -377,7 +377,7 @@ mod concurrency {
                     assert!(current.is_none());
                     r.stop();
                 },
-                || {},
+                |_| {},
             )
             .await;
         });

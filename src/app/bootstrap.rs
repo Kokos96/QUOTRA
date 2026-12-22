@@ -109,6 +109,7 @@ fn start() -> windows::core::Result<()> {
             flyout_pressed: None,
             flyout_layout: FlyoutLayout::default(),
             last_anchor: None,
+            pill_metrics: None,
             animation: Animation {
                 view_slide_dir: 1,
                 tween_from: cached,

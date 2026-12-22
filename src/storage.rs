@@ -66,6 +66,11 @@ pub fn atomic_write_json<T: Serialize + DeserializeOwned>(
     }
     // Validate the exact bytes we rotate against the expected schema.
     if let Ok((_, previous)) = read_snapshot::<T>(path) {
+        // Identical snapshots (especially repeated quota history) need
+        // neither a flushed temporary file nor a backup rotation.
+        if previous == json {
+            return Ok(());
+        }
         replace_bytes(&backup_path(path), previous.as_bytes())?;
     }
     replace_bytes(path, json.as_bytes())
@@ -495,5 +500,15 @@ mod tests {
             .count();
         assert_eq!(leftover_tmp, 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn unchanged_json_keeps_last_distinct_backup() {
+        let dir = unique_test_dir("distinct");
+        let path = dir.join("sample.json");
+        for v in [1, 2, 2] {
+            atomic_write_json(&path, &v, false).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "1");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

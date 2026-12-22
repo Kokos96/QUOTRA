@@ -135,6 +135,13 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             redraw_flyout();
             LRESULT(0)
         }
+        WM_APP_REFRESHING => {
+            if APP.with_borrow(|a| a.as_ref().is_some_and(|app| app.flyout_open)) {
+                redraw_flyout();
+                ensure_anim_timer();
+            }
+            LRESULT(0)
+        }
         WM_APP_DATA_UPDATED => {
             let (toasts, need_anim) = APP.with(|c| {
                 let Ok(mut b) = c.try_borrow_mut() else {
@@ -165,6 +172,9 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             }
             redraw_pill();
             redraw_flyout();
+            if APP.with_borrow(|a| a.as_ref().is_some_and(|app| app.quickview_open)) {
+                show_quickview();
+            }
             if need_anim {
                 ensure_anim_timer();
             }
@@ -206,7 +216,7 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                     stop_anim_timer();
                 }
             } else {
-                redraw_pill();
+                sync_pill();
                 let open = APP.with(|c| {
                     c.try_borrow()
                         .ok()
@@ -441,6 +451,7 @@ fn needs_deferral(msg: u32) -> bool {
     matches!(
         msg,
         WM_HOTKEY
+            | WM_APP_REFRESHING
             | WM_APP_DATA_UPDATED
             | WM_APP_UPDATE_CHECKED
             | WM_APP_CSV

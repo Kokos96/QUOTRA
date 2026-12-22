@@ -24,6 +24,7 @@ pub(super) struct SharedState {
     pub(super) flyout_hover: Option<FlyoutAction>,
     pub(super) flyout_pressed: Option<FlyoutAction>,
     pub(super) flyout_layout: FlyoutLayout,
+    pub(super) pill_metrics: Option<(f32, bool)>,
     pub(super) last_anchor: Option<TaskbarAnchor>,
     pub(super) animation: Animation,
     pub(super) backup_note: Option<String>,

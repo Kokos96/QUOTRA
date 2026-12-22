@@ -16,7 +16,13 @@ pub(super) fn spawn_poller(
             rt.block_on(async {
                 let codex = CodexProvider::new();
                 let agy = AntigravityProvider::new();
-                let notify = || endpoint.post(WM_APP_DATA_UPDATED);
+                let notify = |complete| {
+                    endpoint.post(if complete {
+                        WM_APP_DATA_UPDATED
+                    } else {
+                        WM_APP_REFRESHING
+                    })
+                };
                 let publish = |provider: &dyn QuotaProvider,
                                result: anyhow::Result<QuotaInfo>,
                                scope: Option<String>| {

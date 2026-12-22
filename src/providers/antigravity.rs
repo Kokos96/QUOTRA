@@ -684,6 +684,26 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
 
     #[cfg(windows)]
     #[test]
+    fn cancellation_closes_active_job_before_deadline() {
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sender = flag.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            sender.store(true, std::sync::atomic::Ordering::Release);
+        });
+        let started = std::time::Instant::now();
+        let out = run_cancellable(
+            "cmd.exe /d /c ping -n 20 127.0.0.1 >nul",
+            &std::env::temp_dir(),
+            15000,
+            &flag,
+        );
+        worker.join().unwrap();
+        assert!(!out.unwrap().success);
+        assert!(started.elapsed() < std::time::Duration::from_secs(6));
+    }
+    #[cfg(windows)]
+    #[test]
     fn test_conpty_mock_child_lifecycle_and_512k_cap() {
         let cwd = std::env::temp_dir();
 
