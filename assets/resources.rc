@@ -2,8 +2,8 @@
 1 24 "assets/quotra.manifest"
 
 1 VERSIONINFO
-FILEVERSION     1,0,1,0
-PRODUCTVERSION  1,0,1,0
+FILEVERSION     1,0,2,0
+PRODUCTVERSION  1,0,2,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -16,11 +16,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Kokos96"
             VALUE "FileDescription",  "QUOTRA - Native Windows AI Usage & Quota Monitor"
-            VALUE "FileVersion",      "1.0.1.0"
+            VALUE "FileVersion",      "1.0.2.0"
             VALUE "InternalName",     "quotra.exe"
             VALUE "OriginalFilename", "quotra.exe"
             VALUE "ProductName",      "QUOTRA"
-            VALUE "ProductVersion",   "1.0.1"
+            VALUE "ProductVersion",   "1.0.2"
         END
     END
     BLOCK "VarFileInfo"

@@ -13,11 +13,17 @@
   </p>
 </div>
 
-## Download v1.0.1
+## v1.0.2 — Foundation Update
 
-[**Windows x64 EXE**](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/quotra.exe) · [ZIP](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/QUOTRA-v1.0.1-windows-x64.zip) · [SHA-256 checksums](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/SHA256SUMS.txt) · [Release notes](https://github.com/Kokos96/QUOTRA/releases/tag/v1.0.1)
+Codex and Antigravity now refresh independently. The panel can show the first reading while the other provider is still responding. Settings and exports use a background writer. Existing v1.0.1 configurations are supported.
 
-Both downloads contain the same 2.71 MiB executable. [Verify your download](#installation) before running it.
+[Foundation release notes](reports/v1.0.2/RELEASE_NOTES.md) · [Performance measurements](reports/v1.0.2/PERFORMANCE.md)
+
+## Download the latest stable release
+
+[**Windows x64 EXE**](https://github.com/Kokos96/QUOTRA/releases/latest/download/quotra.exe) · [ZIP and release details](https://github.com/Kokos96/QUOTRA/releases/latest) · [SHA-256 checksums](https://github.com/Kokos96/QUOTRA/releases/latest/download/SHA256SUMS.txt)
+
+These links follow the latest published release. Download the checksum file from the same release as your binary.
 
 ## A closer look
 
@@ -50,7 +56,7 @@ Choose from 23 layouts in **Settings → Style Gallery**. Preview the taskbar an
 
 1. Use Windows x64. Runtime tests covered Windows 11. Windows 10 needs ConPTY support and remains unverified.
 2. Exit any previous instance and back up your data. Download the EXE or ZIP and the checksum file.
-3. In PowerShell, run `Get-FileHash .\quotra.exe -Algorithm SHA256` or `Get-FileHash .\QUOTRA-v1.0.1-windows-x64.zip -Algorithm SHA256`. Compare the entire result with the matching line in `SHA256SUMS.txt`. Stop if it differs.
+3. In PowerShell, run `Get-FileHash .\quotra.exe -Algorithm SHA256` or substitute the exact ZIP filename if you downloaded the archive. Compare the entire result with the matching line in `SHA256SUMS.txt`. Stop if it differs.
 4. Extract the ZIP if needed. Start `quotra.exe` from a writable folder.
 
 ### Portable mode

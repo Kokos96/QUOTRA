@@ -2,6 +2,15 @@
 
 All notable changes to QUOTRA are documented in this file.
 
+## [1.0.2] — Unreleased
+
+### Foundation Update
+- Poll providers concurrently, publish results independently and honor HTTP Retry-After alongside per-provider backoff. Reject Codex readings when the account changes during a request.
+- Queue settings, cache, history and exports on a dedicated writer. Drain accepted writes on normal exit and replace exports atomically.
+- Reuse unchanged taskbar frames, share immutable history snapshots and store logo pixels losslessly in less memory.
+- Separate Win32 lifecycle, rendering and polling. Cancel pending refreshes and signal native CLI cleanup during shutdown.
+- Add Linux and Windows checks, dependency auditing and checksummed CI artifacts. See the [release notes](reports/v1.0.2/RELEASE_NOTES.md).
+
 ## [1.0.1] — 2026-12-22
 
 ### Fixed
