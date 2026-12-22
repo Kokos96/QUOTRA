@@ -9,7 +9,7 @@ pub(super) struct SharedState {
     pub(super) config: AppConfig,
     pub(super) pending_save: bool,
     pub(super) hotkey_registered: bool,
-    pub(super) renderer: Renderer,
+    pub(super) renderer: std::rc::Rc<Renderer>,
     pub(super) notif_engine: NotificationEngine,
     pub(super) pill_hwnd: HWND,
     pub(super) flyout_hwnd: HWND,
@@ -41,4 +41,37 @@ pub(super) struct Animation {
     pub(super) tween_started_at: Option<std::time::Instant>,
     pub(super) refresh_angle: f32,
     pub(super) anim_running: bool,
+}
+
+impl SharedState {
+    pub(super) fn visible_quotas(&self) -> Vec<QuotaInfo> {
+        let quotas = self.quotas.read().unwrap_or_else(|p| p.into_inner());
+        self.config.filter_and_order_quotas(&quotas)
+    }
+    pub(super) fn navigate(&mut self, view: FlyoutView, dir: i32) {
+        self.view = view;
+        self.animation.view_slide_dir = dir;
+        self.animation.view_changed_at = Some(std::time::Instant::now());
+        self.flyout_hover = None;
+    }
+}
+
+impl Animation {
+    pub(super) fn set_running(&mut self, desired: bool) -> bool {
+        std::mem::replace(&mut self.anim_running, desired) != desired
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn animation_timer_only_changes_on_edges_and_can_retry() {
+        let mut animation = Animation::default();
+        assert!(!animation.set_running(false));
+        assert!(animation.set_running(true));
+        assert!(!animation.set_running(true));
+        assert!(animation.set_running(false));
+        assert!(!animation.set_running(false));
+        assert!(animation.set_running(true));
+    }
 }

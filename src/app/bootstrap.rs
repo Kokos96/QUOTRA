@@ -91,7 +91,7 @@ fn start() -> windows::core::Result<()> {
             config,
             pending_save: false,
             hotkey_registered: false,
-            renderer: Renderer::new(),
+            renderer: std::rc::Rc::new(Renderer::new()),
             notif_engine: NotificationEngine::default(),
             pill_hwnd,
             flyout_hwnd,

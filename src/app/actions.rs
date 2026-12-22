@@ -18,6 +18,10 @@ fn edit(change: impl FnOnce(&mut SharedState)) {
         }
     }
 }
+fn snapshot<T>(get: impl FnOnce(&SharedState) -> T) -> Option<T> {
+    APP.with(|c| c.try_borrow().ok()?.as_ref().map(get))
+}
+
 pub(super) fn trigger_refresh() {
     APP.with(|cell| {
         if let Ok(b) = cell.try_borrow() {
@@ -41,14 +45,11 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
         FlyoutAction::ToggleSettings => {
             edit(|app| {
                 let to_overview = matches!(app.view, FlyoutView::Settings(_));
-                app.view = if to_overview {
-                    FlyoutView::Overview
+                if to_overview {
+                    app.navigate(FlyoutView::Overview, -1);
                 } else {
-                    FlyoutView::Settings(SettingsTab::Appearance)
-                };
-                app.animation.view_slide_dir = if to_overview { -1 } else { 1 };
-                app.animation.view_changed_at = Some(std::time::Instant::now());
-                app.flyout_hover = None;
+                    app.navigate(FlyoutView::Settings(SettingsTab::Appearance), 1);
+                }
                 app.backup_note = None;
             });
             redraw_flyout();
@@ -66,10 +67,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             edit(|app| {
                 app.config.onboarding_done = true;
                 app.pending_save = true;
-                app.view = FlyoutView::Overview;
-                app.animation.view_slide_dir = 1;
-                app.animation.view_changed_at = Some(std::time::Instant::now());
-                app.flyout_hover = None;
+                app.navigate(FlyoutView::Overview, 1);
             });
             redraw_pill();
             redraw_flyout();
@@ -77,20 +75,14 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
         }
         FlyoutAction::BackToOverview => {
             edit(|app| {
-                app.view = FlyoutView::Overview;
-                app.animation.view_slide_dir = -1;
-                app.animation.view_changed_at = Some(std::time::Instant::now());
-                app.flyout_hover = None;
+                app.navigate(FlyoutView::Overview, -1);
             });
             redraw_flyout();
             ensure_anim_timer();
         }
         FlyoutAction::OpenProvider(pid) => {
             edit(|app| {
-                app.view = FlyoutView::ProviderDetail(pid, 24);
-                app.animation.view_slide_dir = 1;
-                app.animation.view_changed_at = Some(std::time::Instant::now());
-                app.flyout_hover = None;
+                app.navigate(FlyoutView::ProviderDetail(pid, 24), 1);
             });
             redraw_flyout();
             ensure_anim_timer();
@@ -200,11 +192,11 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             redraw_flyout();
         }
         FlyoutAction::ClearHistory => {
-            edit(|app| {
-                if UsageHistory::update(&app.history, UsageHistory::clear).is_err() {
+            if let Some(history) = snapshot(|app| app.history.clone()) {
+                if UsageHistory::update(&history, UsageHistory::clear).is_err() {
                     eprintln!("History clear failed");
                 }
-            });
+            }
             redraw_flyout();
         }
         FlyoutAction::CycleLanguage => {
@@ -259,14 +251,11 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             redraw_flyout();
         }
         FlyoutAction::ExportHistoryCsv => {
+            let ok = snapshot(|app| app.history.clone())
+                .and_then(|history| history.read().ok().map(|h| h.clone()))
+                .and_then(|h| h.export_csv(CodexProvider::current_scope().as_deref()))
+                .is_some();
             edit(|app| {
-                let ok = app
-                    .history
-                    .read()
-                    .ok()
-                    .map(|h| h.clone())
-                    .and_then(|h| h.export_csv(CodexProvider::current_scope().as_deref()))
-                    .is_some();
                 if ok {
                     app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
                         "CSV збережено у Downloads".into()
@@ -376,8 +365,11 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             }
         }
         FlyoutAction::ExportBackup => {
+            let saved = snapshot(|a| a.config.clone())
+                .and_then(|c| c.export_backup())
+                .is_some();
             edit(|app| {
-                if app.config.export_backup().is_some() {
+                if saved {
                     app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
                         "Бекап збережено у Downloads".into()
                     } else {
@@ -406,6 +398,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
         FlyoutAction::Quit => {
             let pill = APP.with(|c| c.try_borrow().ok()?.as_ref().map(|app| app.pill_hwnd));
             if let Some(hwnd) = pill {
+                // SAFETY: the command runs on the window owner thread after releasing APP.
                 unsafe {
                     let _ = DestroyWindow(hwnd);
                 }

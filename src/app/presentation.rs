@@ -44,14 +44,22 @@ pub(super) fn show_quickview() {
             return None;
         }
         let anchor = app.last_anchor?;
-        let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-        let filtered = app.config.filter_and_order_quotas(&raw);
-        let (pm, x, y) = prepare_quickview(&app.renderer, &filtered, &app.config, &anchor)?;
+        let filtered = app.visible_quotas();
+        let renderer = app.renderer.clone();
+        let config = app.config.clone();
+        drop(b);
+        let (pm, x, y) = prepare_quickview(&renderer, &filtered, &config, &anchor)?;
+        let mut state = cell.try_borrow_mut().ok()?;
+        let app = state.as_mut()?;
+        if app.flyout_open || !app.pill_hovered || !app.config.quickview_enabled {
+            return None;
+        }
         app.quickview_open = true;
         Some((app.quickview_hwnd, pm, x, y))
     });
     if let Some((hwnd, pm, x, y)) = prepared {
         apply_quickview(hwnd, &pm, x, y, 250);
+        // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -71,6 +79,7 @@ pub(super) fn hide_quickview() {
         None
     });
     if let Some(h) = hwnd {
+        // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
         unsafe {
             let _ = ShowWindow(h, SW_HIDE);
         }
@@ -83,11 +92,14 @@ pub(super) fn redraw_pill() {
             return None;
         };
         let app = borrow.as_mut()?;
-        let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-        let snapshot = app.config.filter_and_order_quotas(&raw);
+        let snapshot = app.visible_quotas();
         let interaction = current_pill_interaction(app);
-        let (anchor, pixmap) =
-            prepare_taskbar_pill(&app.renderer, &snapshot, &app.config, interaction)?;
+        let renderer = app.renderer.clone();
+        let config = app.config.clone();
+        drop(borrow);
+        let (anchor, pixmap) = prepare_taskbar_pill(&renderer, &snapshot, &config, interaction)?;
+        let mut state = cell.try_borrow_mut().ok()?;
+        let app = state.as_mut()?;
         app.last_anchor = Some(anchor);
         Some((app.pill_hwnd, anchor, pixmap))
     });
@@ -103,13 +115,13 @@ pub(super) fn ensure_anim_timer() {
             return None;
         };
         let app = b.as_mut()?;
-        if !app.animation.anim_running {
-            app.animation.anim_running = true;
+        if app.animation.set_running(true) {
             return Some(app.pill_hwnd);
         }
         None
     });
     if let Some(h) = hwnd {
+        // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
         unsafe {
             if SetTimer(h, TIMER_ANIM_ID, 16, None) == 0 {
                 stop_anim_timer();
@@ -124,13 +136,13 @@ pub(super) fn stop_anim_timer() {
             return None;
         };
         let app = b.as_mut()?;
-        if app.animation.anim_running {
-            app.animation.anim_running = false;
+        if app.animation.set_running(false) {
             return Some(app.pill_hwnd);
         }
         None
     });
     if let Some(h) = hwnd {
+        // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
         unsafe {
             let _ = KillTimer(h, TIMER_ANIM_ID);
         }
@@ -147,8 +159,7 @@ pub(super) fn redraw_flyout() {
             return None;
         }
         let anchor = app.last_anchor?;
-        let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-        let filtered = app.config.filter_and_order_quotas(&raw);
+        let filtered = app.visible_quotas();
         let snapshot = if let Some(ts) = app.animation.tween_started_at {
             let p = (ts.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
             if p >= 1.0 {
@@ -200,22 +211,34 @@ pub(super) fn redraw_flyout() {
         // Show actual registration without overwriting the preference on startup conflicts.
         let mut displayed_config = app.config.clone();
         displayed_config.hotkey_enabled = app.hotkey_registered;
+        let renderer = app.renderer.clone();
+        let view = app.view.clone();
+        let hover = app.flyout_hover.clone();
+        let pressed = app.flyout_pressed.clone();
+        let note = app.backup_note.clone();
+        let angle = app.animation.refresh_angle;
+        drop(borrow);
         let (pm_pos, layout) = prepare_flyout(
-            &app.renderer,
+            &renderer,
             &snapshot,
             &hist_snap,
             &displayed_config,
             &anchor,
-            &app.view,
+            &view,
             is_ref,
-            app.flyout_hover.as_ref(),
-            app.flyout_pressed.as_ref(),
+            hover.as_ref(),
+            pressed.as_ref(),
             &upd_snap,
-            app.backup_note.as_deref(),
-            app.animation.refresh_angle,
+            note.as_deref(),
+            angle,
             slide_x,
             slide_y,
         );
+        let mut state = cell.try_borrow_mut().ok()?;
+        let app = state.as_mut()?;
+        if !app.flyout_open || app.view != view {
+            return None;
+        }
         app.flyout_layout = layout;
         pm_pos.map(|(pm, x, y)| (app.flyout_hwnd, pm, x, y, alpha))
     });
@@ -238,8 +261,7 @@ pub(super) fn toggle_flyout() {
         if app.flyout_open {
             app.animation.flyout_opened_at = Some(std::time::Instant::now());
             // Subtle bar grow animation from 75% of current values on open!
-            let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-            let mut zeroed = app.config.filter_and_order_quotas(&raw);
+            let mut zeroed = app.visible_quotas();
             for q in &mut zeroed {
                 for w in &mut q.windows {
                     w.remaining_percent *= 0.65;
@@ -263,6 +285,7 @@ pub(super) fn toggle_flyout() {
         redraw_flyout();
         ensure_anim_timer();
         if let Some(hwnd) = flyout_hwnd {
+            // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(hwnd);
@@ -292,6 +315,7 @@ pub(super) fn hide_flyout(force: bool) {
     });
 
     if let Some(hwnd) = hwnd_to_hide {
+        // SAFETY: the UI thread owns this window and no APP borrow spans dispatch.
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
