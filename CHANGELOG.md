@@ -2,7 +2,7 @@
 
 All notable changes to QUOTRA are documented in this file.
 
-## [1.0.1] - Unreleased
+## [1.0.1] — 2026-12-22
 
 ### Fixed
 - Explicit window lengths override Codex slot order. A local account digest separates Codex history, cached readings and alerts. Older unscoped samples are excluded from active charts and exports.

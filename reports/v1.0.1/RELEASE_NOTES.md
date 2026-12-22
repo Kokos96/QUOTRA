@@ -47,7 +47,7 @@ Get-FileHash .\QUOTRA-v1.0.1-windows-x64.zip -Algorithm SHA256
 
 ## Known Limitations
 
-- Automated CLI tests used synthetic data. Live account behavior and intermittent terminal flashes still require observation.
+- Automated CLI tests used synthetic data. The owner verified live quota readings. Intermittent terminal flashes were not reproduced with the mock CLI.
 - Existing Codex history without a matching account digest is excluded from active charts and exports. Without an account ID, fresh values can display but Codex history recording and stale reuse are skipped.
 - Antigravity history is grouped by provider. Use separate data folders when switching accounts.
 - Only one process can own Ctrl+Shift+Q at a time.
