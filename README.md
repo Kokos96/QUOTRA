@@ -88,7 +88,7 @@ Find the executable in `target/x86_64-pc-windows-gnu/release/`. See the [testing
 
 ## Architecture and roadmap
 
-The Win32 message loop owns the windows. tiny-skia draws the interface without a web runtime. A separate Tokio thread polls providers in sequence and passes snapshots to the UI. The next planned update focuses on separating UI and application logic.
+The Win32 message loop owns the windows. tiny-skia draws the interface without a web runtime. On this development branch, a Tokio worker polls providers concurrently and sends each result to the UI. A separate worker serializes local writes and exports.
 
 [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 

@@ -5,7 +5,8 @@
 | MP-002.2 | Local validation, confirmed stabilization fixes and release candidate. See reports/v1.0.1/TAKEOVER.md. |
 | MP-002.3 | Published and verified v1.0.1. |
 | MP-003 | Foundation refactor for the planned v1.0.2. See [the engineering report](../reports/v1.0.2/REFACTORING.md). |
-| MP-004 | Independent parallel provider updates, memory and CPU work, GitHub Actions, automated builds and regression tests. |
+| MP-004 | Concurrent refresh, native optimizations and local workflow validation. See [performance evidence](../reports/v1.0.2/PERFORMANCE.md). |
+| MP-004.1 | Validate hosted CI and release readiness before finalizing v1.0.2. |
 | MP-005 | Unified QUOTRA design system. |
 | MP-006 | Taskbar and Quick View redesign. |
 | MP-007 | Main Flyout redesign. |

@@ -21,3 +21,13 @@ For unattended soak tests use a separate copy of the source and output folder. R
 Manual acceptance covers real account quotas, CLI flashes during launch, F5 and scheduled refresh, hover, Ctrl+Shift+Q, Escape, theme switching, sleep/resume and clean exit. Never corrupt live data for a recovery test.
 
 For reproducible visual comparisons, build separate baseline and candidate source copies. Freeze UTC clock reads to the same instant in both copies and run the test_render_visual_qa_snapshots filter from each root. Compare the entire target/qa filename set and PNG bytes. Keep the originals unchanged. Run the ordinary suite again without clock substitutions when changing production code. The 23 × 13 × 2 construction matrix is separate from the PNG comparison.
+
+## Concurrent refresh and CI
+
+Run cargo test --locked --lib runtime::concurrency for independent delivery, timeout, cooldown, coalescing, scope changes and shutdown. Run the Windows library suite for cancellation of an active ConPTY job. For export testing, redirect Downloads as well as application storage in an isolated source copy. Check the ordered config backup, CSV scope, temporary file cleanup and pending writes after shutdown.
+
+Use distinct Cargo target directories for instrumented copies and the actual repository. In particular, do not reuse a frozen-clock test executable or an executable built with synthetic providers as a release candidate. Check compilation paths, version metadata and SHA-256 before packaging.
+
+The GitHub workflow runs checks on Ubuntu and native Windows GNU, verifies the number of generated images and audits Cargo.lock against RustSec. The PNG count is a completeness check. Pixel comparisons still require a controlled clock and identical fonts. Windows CI retains the EXE, single-file ZIP and SHA256SUMS.txt for seven days. It has read-only repository access and does not publish releases.
+
+Validate workflow changes with actionlint and cargo audit --file Cargo.lock. Verify archive entries and hashes after downloading a hosted artifact. Record remote status independently of local results.
