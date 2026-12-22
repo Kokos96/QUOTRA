@@ -71,7 +71,7 @@ pub fn atomic_write_json<T: Serialize + DeserializeOwned>(
     replace_bytes(path, json.as_bytes())
 }
 
-fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = temp_path(path);
     let write_res = (|| -> Result<()> {
         let mut f = File::create(&tmp)

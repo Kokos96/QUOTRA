@@ -164,7 +164,7 @@ impl UsageHistory {
                 rst
             ));
         }
-        std::fs::write(&path, out).ok()?;
+        crate::storage::replace_bytes(&path, out.as_bytes()).ok()?;
         Some(path)
     }
 

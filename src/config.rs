@@ -215,7 +215,7 @@ impl AppConfig {
             .or_else(Self::data_dir)?;
         let path = dir.join("quotra-config-backup.json");
         let json = serde_json::to_string_pretty(self).ok()?;
-        std::fs::write(&path, json).ok()?;
+        crate::storage::replace_bytes(&path, json.as_bytes()).ok()?;
         Some(path)
     }
 

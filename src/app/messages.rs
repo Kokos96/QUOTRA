@@ -113,7 +113,25 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             show_context_menu(hwnd);
             LRESULT(0)
         }
-        WM_APP_UPDATE_CHECKED => {
+        WM_APP_CSV | WM_APP_BACKUP => {
+            APP.with_borrow_mut(|state| {
+                if let Some(app) = state {
+                    let uk = app.config.language == crate::i18n::Lang::Uk;
+                    app.backup_note = Some(
+                        match (msg, uk) {
+                            (WM_APP_CSV, true) => "CSV збережено у Downloads",
+                            (WM_APP_CSV, false) => "CSV saved to Downloads",
+                            (_, true) => "Бекап збережено у Downloads",
+                            (_, false) => "Backup saved to Downloads",
+                        }
+                        .into(),
+                    );
+                }
+            });
+            redraw_flyout();
+            LRESULT(0)
+        }
+        WM_APP_UPDATE_CHECKED | WM_APP_HISTORY => {
             redraw_flyout();
             LRESULT(0)
         }
@@ -126,9 +144,9 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                     return (Vec::new(), false);
                 };
                 let raw = app.quotas.read().map(|g| g.clone()).unwrap_or_default();
-                let is_ref = app.refresh.active.load(Ordering::Relaxed);
+                let is_ref = app.refresh.active();
                 let mut toasts = Vec::new();
-                if !is_ref && !raw.is_empty() {
+                if !raw.is_empty() {
                     let toasts_on = app.config.notifications_enabled && !app.config.quiet_mode;
                     toasts = app
                         .notif_engine
@@ -171,7 +189,7 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                         app.animation.tween_started_at = None;
                         return false;
                     }
-                    let is_ref = app.refresh.active.load(Ordering::Relaxed);
+                    let is_ref = app.refresh.active();
                     if is_ref {
                         app.animation.refresh_angle =
                             (app.animation.refresh_angle + 0.22) % std::f32::consts::TAU;
@@ -425,6 +443,9 @@ fn needs_deferral(msg: u32) -> bool {
         WM_HOTKEY
             | WM_APP_DATA_UPDATED
             | WM_APP_UPDATE_CHECKED
+            | WM_APP_CSV
+            | WM_APP_BACKUP
+            | WM_APP_HISTORY
             | WM_KEYDOWN
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP

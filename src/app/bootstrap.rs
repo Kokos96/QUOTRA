@@ -82,7 +82,10 @@ fn start() -> windows::core::Result<()> {
             FlyoutView::Welcome
         };
 
+        let (writer, io_thread) = Writer::start(history.clone(), endpoint.clone())
+            .map_err(|_| windows::core::Error::from_win32())?;
         let mut state = SharedState {
+            writer: writer.clone(),
             quotas: quotas.clone(),
             history: history.clone(),
             update_state,
@@ -125,7 +128,10 @@ fn start() -> windows::core::Result<()> {
             return Err(windows::core::Error::from_win32());
         }
 
-        spawn_poller(endpoint.clone(), quotas, history, refresh.clone());
+        let poll_thread = spawn_poller(endpoint.clone(), quotas, writer, refresh.clone());
+        if poll_thread.is_err() {
+            eprintln!("Poll worker unavailable");
+        }
 
         let mut msg = MSG::default();
         let result = loop {
@@ -140,6 +146,14 @@ fn start() -> windows::core::Result<()> {
         endpoint.close();
         refresh.stop();
         APP.with(|c| c.take());
+        if let Ok(thread) = poll_thread {
+            if thread.join().is_err() {
+                eprintln!("Poll worker failed");
+            }
+        }
+        if io_thread.join().is_err() {
+            eprintln!("Storage worker failed");
+        }
         result
     }
 }

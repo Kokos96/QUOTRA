@@ -178,7 +178,7 @@ pub(super) fn redraw_flyout() {
             .read()
             .map(|u| u.clone())
             .unwrap_or(UpdateState::Idle);
-        let is_ref = app.refresh.active.load(Ordering::Relaxed);
+        let is_ref = app.refresh.active();
 
         // Smooth 180ms ease-out-cubic open slide + fade
         let (mut alpha, slide_y) = if let Some(t0) = app.animation.flyout_opened_at {

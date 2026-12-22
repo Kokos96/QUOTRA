@@ -42,6 +42,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APP_DATA_UPDATED: u32 = WM_APP + 1;
 const WM_APP_UPDATE_CHECKED: u32 = WM_APP + 2;
+const WM_APP_CSV: u32 = WM_APP + 3;
+const WM_APP_BACKUP: u32 = WM_APP + 4;
+const WM_APP_HISTORY: u32 = WM_APP + 5;
 const TIMER_SYNC_ID: usize = 1;
 const TIMER_ANIM_ID: usize = 2;
 const TIMER_HOVER_ID: usize = 3;
@@ -55,6 +58,8 @@ const CMD_CYCLE_MODE: u32 = 1002;
 const CMD_AUTOSTART: u32 = 1003;
 const CMD_QUIT: u32 = 1004;
 
+mod io;
+use io::{Job, Writer};
 mod state;
 use state::*;
 mod bootstrap;

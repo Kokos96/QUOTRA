@@ -10,12 +10,10 @@ fn edit(change: impl FnOnce(&mut SharedState)) {
         };
         let app = state.as_mut()?;
         change(app);
-        std::mem::take(&mut app.pending_save).then(|| app.config.clone())
+        std::mem::take(&mut app.pending_save).then(|| (app.writer.clone(), app.config.clone()))
     });
-    if let Some(config) = pending {
-        if config.save().is_err() {
-            eprintln!("Configuration persistence failed");
-        }
+    if let Some((writer, config)) = pending {
+        writer.submit(Job::Save(config));
     }
 }
 fn snapshot<T>(get: impl FnOnce(&SharedState) -> T) -> Option<T> {
@@ -26,7 +24,7 @@ pub(super) fn trigger_refresh() {
     APP.with(|cell| {
         if let Ok(b) = cell.try_borrow() {
             if let Some(app) = b.as_ref() {
-                app.refresh.wake.notify_one();
+                app.refresh.request();
             }
         }
     });
@@ -176,7 +174,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
                 app.refresh
                     .interval
                     .store(app.config.refresh_interval_secs, Ordering::Relaxed);
-                app.refresh.wake.notify_one();
+                app.refresh.request();
                 app.pending_save = true;
             });
             redraw_flyout();
@@ -192,12 +190,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             redraw_flyout();
         }
         FlyoutAction::ClearHistory => {
-            if let Some(history) = snapshot(|app| app.history.clone()) {
-                if UsageHistory::update(&history, UsageHistory::clear).is_err() {
-                    eprintln!("History clear failed");
-                }
-            }
-            redraw_flyout();
+            snapshot(|app| app.writer.submit(Job::Clear));
         }
         FlyoutAction::CycleLanguage => {
             edit(|app| {
@@ -251,20 +244,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             redraw_flyout();
         }
         FlyoutAction::ExportHistoryCsv => {
-            let ok = snapshot(|app| app.history.clone())
-                .and_then(|history| history.read().ok().map(|h| h.clone()))
-                .and_then(|h| h.export_csv(CodexProvider::current_scope().as_deref()))
-                .is_some();
-            edit(|app| {
-                if ok {
-                    app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
-                        "CSV збережено у Downloads".into()
-                    } else {
-                        "CSV saved to Downloads".into()
-                    });
-                }
-            });
-            redraw_flyout();
+            snapshot(|app| app.writer.submit(Job::Csv));
         }
         FlyoutAction::ResetSettings => {
             edit(|app| {
@@ -282,7 +262,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
                 });
                 sync_hotkey(app);
                 app.pending_save = true;
-                app.refresh.wake.notify_one();
+                app.refresh.request();
             });
             redraw_pill();
             redraw_flyout();
@@ -328,19 +308,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
         }
         FlyoutAction::CheckUpdates => check_updates(),
         FlyoutAction::ExportBackup => {
-            let saved = snapshot(|a| a.config.clone())
-                .and_then(|c| c.export_backup())
-                .is_some();
-            edit(|app| {
-                if saved {
-                    app.backup_note = Some(if app.config.language == crate::i18n::Lang::Uk {
-                        "Бекап збережено у Downloads".into()
-                    } else {
-                        "Backup saved to Downloads".into()
-                    });
-                }
-            });
-            redraw_flyout();
+            snapshot(|app| app.writer.submit(Job::Backup(app.config.clone())));
         }
         FlyoutAction::OffsetMinus => {
             edit(|app| {
@@ -371,8 +339,13 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
 }
 
 fn check_updates() {
-    let Some((endpoint, state)) = snapshot(|app| (app.endpoint.clone(), app.update_state.clone()))
-    else {
+    let Some((endpoint, state, refresh)) = snapshot(|app| {
+        (
+            app.endpoint.clone(),
+            app.update_state.clone(),
+            app.refresh.clone(),
+        )
+    }) else {
         return;
     };
     let available = {
@@ -399,7 +372,7 @@ fn check_updates() {
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt.block_on(check_latest_release()),
+                Ok(rt) => rt.block_on(async{tokio::select!{_=refresh.cancelled()=>UpdateState::Idle,r=check_latest_release()=>r}}),
                 Err(_) => UpdateState::Failed,
             };
             *result.write().unwrap_or_else(|p| p.into_inner()) = next;

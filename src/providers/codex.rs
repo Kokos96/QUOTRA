@@ -296,6 +296,16 @@ impl QuotaProvider for CodexProvider {
                     status_note: Some("Токен застарів — оновіть вхід у Codex".to_string()),
                 });
             }
+            if !status.is_success() {
+                if let Some(retry) = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| crate::runtime::RetryAfter::parse(v, Utc::now()))
+                {
+                    return Err(retry.into());
+                }
+            }
             if status.as_u16() == 429 {
                 return Err(anyhow!("Перевищено частоту запитів (HTTP 429)"));
             }

@@ -238,17 +238,33 @@ struct CmdOutput {
 
 /// Attach the CLI to ConPTY. A child that explicitly creates its own window may still show it.
 #[cfg(windows)]
-fn run_agy_hidden(bin: &std::path::Path, cwd: &std::path::Path) -> Result<CmdOutput> {
+fn run_agy_hidden(
+    bin: &std::path::Path,
+    cwd: &std::path::Path,
+    _stop: &std::sync::atomic::AtomicBool,
+) -> Result<CmdOutput> {
     let cmd_line_str = format!("\"{}\" -p \"/usage\" --print-timeout 15s", bin.display());
-    run_conpty_command(&cmd_line_str, cwd, 18_000)
+    run_cancellable(&cmd_line_str, cwd, 18_000, _stop)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn run_conpty_command(
     cmd_line_str: &str,
     cwd: &std::path::Path,
     timeout_ms: u32,
 ) -> Result<CmdOutput> {
+    run_cancellable(cmd_line_str, cwd, timeout_ms, &false.into())
+}
+#[cfg(windows)]
+fn run_cancellable(
+    cmd_line_str: &str,
+    cwd: &std::path::Path,
+    timeout_ms: u32,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<CmdOutput> {
+    if stop.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(anyhow!("Cancelled"));
+    }
     use std::ffi::c_void;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -407,7 +423,18 @@ fn run_conpty_command(
         let out_raw = pty_out_read.0 as isize;
         let t_out = std::thread::spawn(move || read_pipe_all(out_raw));
 
-        let wait_res = WaitForSingleObject(pi.hProcess, timeout_ms);
+        let started = std::time::Instant::now();
+        let wait_res = loop {
+            let elapsed = started.elapsed().as_millis();
+            if stop.load(std::sync::atomic::Ordering::Acquire) || elapsed >= u128::from(timeout_ms)
+            {
+                break windows::Win32::Foundation::WAIT_TIMEOUT;
+            }
+            let state = WaitForSingleObject(pi.hProcess, (timeout_ms - elapsed as u32).min(100));
+            if state != windows::Win32::Foundation::WAIT_TIMEOUT {
+                break state;
+            }
+        };
         let mut exit_code = 1;
         let completed = wait_res.0 == 0;
         let status = if completed {
@@ -467,7 +494,11 @@ fn read_pipe_all(handle_raw: isize) -> String {
 }
 
 #[cfg(not(windows))]
-fn run_agy_hidden(bin: &std::path::Path, cwd: &std::path::Path) -> Result<CmdOutput> {
+fn run_agy_hidden(
+    bin: &std::path::Path,
+    cwd: &std::path::Path,
+    _stop: &std::sync::atomic::AtomicBool,
+) -> Result<CmdOutput> {
     let out = std::process::Command::new(bin)
         .args(["-p", "/usage", "--print-timeout", "15s"])
         .current_dir(cwd)
@@ -504,7 +535,17 @@ impl QuotaProvider for AntigravityProvider {
             let bin = Self::resolve_agy_binary();
             let cwd = Self::agy_working_dir();
 
-            let output = tokio::task::spawn_blocking(move || run_agy_hidden(&bin, &cwd))
+            // Dropping the async future cannot abort a running blocking task.
+            // Signal the native wait loop so its normal job and pipe cleanup runs.
+            struct Cancel(std::sync::Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for Cancel {
+                fn drop(&mut self) {
+                    self.0.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
+            let cancel = Cancel(Default::default());
+            let stop = cancel.0.clone();
+            let output = tokio::task::spawn_blocking(move || run_agy_hidden(&bin, &cwd, &stop))
                 .await
                 .map_err(|e| anyhow!("Помилка запуску agy: {}", e))?;
 

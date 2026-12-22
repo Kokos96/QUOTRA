@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) struct SharedState {
     pub(super) quotas: Arc<RwLock<Vec<QuotaInfo>>>,
+    pub(super) writer: Writer,
     pub(super) history: Arc<crate::history::HistoryStore>,
     pub(super) update_state: Arc<RwLock<UpdateState>>,
     pub(super) refresh: Arc<Refresh>,
