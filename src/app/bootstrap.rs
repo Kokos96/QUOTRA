@@ -17,6 +17,14 @@ pub(crate) fn run() {
         }
     }));
 
+    if start().is_err() {
+        eprintln!("Windows initialization or message loop failed");
+    }
+}
+
+fn start() -> windows::core::Result<()> {
+    // SAFETY: bootstrap runs on the UI thread. The mutex is uniquely owned.
+    // The message buffer stays alive through dispatch and no APP borrow spans it.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -33,96 +41,24 @@ pub(crate) fn run() {
             "Local\\QUOTRA_SingleInstance_Mutex".to_string()
         };
         let mutex_name = wide(&mutex_str);
-        let Ok(handle) = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) else {
-            return;
-        };
+        let handle = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr()))?;
         let _mutex = windows::core::Owned::new(handle);
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return;
+            return Ok(());
         }
 
-        let hinstance = GetModuleHandleW(None).unwrap_or_default();
-        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-
-        let pill_cls = wide("QuotraTaskbarPillClass");
-        let flyout_cls = wide("QuotraFlyoutClass");
-
-        let wc_pill = WNDCLASSW {
-            lpfnWndProc: Some(pill_wnd_proc),
-            hInstance: hinstance.into(),
-            hCursor: cursor,
-            lpszClassName: PCWSTR(pill_cls.as_ptr()),
-            ..Default::default()
-        };
-        RegisterClassW(&wc_pill);
-
-        let wc_flyout = WNDCLASSW {
-            lpfnWndProc: Some(flyout_wnd_proc),
-            hInstance: hinstance.into(),
-            hCursor: cursor,
-            lpszClassName: PCWSTR(flyout_cls.as_ptr()),
-            ..Default::default()
-        };
-        RegisterClassW(&wc_flyout);
-
-        let title = wide("QUOTRA");
-        let pill_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            PCWSTR(pill_cls.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            WS_POPUP,
-            0,
-            0,
-            100,
-            36,
-            None,
-            None,
-            hinstance,
-            None,
-        )
-        .expect("Failed to create taskbar pill window");
-
-        let flyout_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            PCWSTR(flyout_cls.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            WS_POPUP,
-            0,
-            0,
-            376,
-            260,
-            None,
-            None,
-            hinstance,
-            None,
-        )
-        .expect("Failed to create flyout window");
-
-        let qv_cls = wide("QuotraQuickViewClass");
-        let wc_qv = WNDCLASSW {
-            lpfnWndProc: Some(quickview_wnd_proc),
-            hInstance: hinstance.into(),
-            hCursor: cursor,
-            lpszClassName: PCWSTR(qv_cls.as_ptr()),
-            ..Default::default()
-        };
-        RegisterClassW(&wc_qv);
-        let quickview_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            PCWSTR(qv_cls.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            WS_POPUP,
-            0,
-            0,
+        let pill = Window::create("QuotraTaskbarPillClass", Some(pill_wnd_proc), 100, 36, true)?;
+        let pill_hwnd = pill.0;
+        let flyout = Window::create("QuotraFlyoutClass", Some(flyout_wnd_proc), 376, 260, false)?;
+        let flyout_hwnd = flyout.0;
+        let quickview = Window::create(
+            "QuotraQuickViewClass",
+            Some(quickview_wnd_proc),
             260,
             110,
-            None,
-            None,
-            hinstance,
-            None,
-        )
-        .expect("Failed to create quickview window");
-
+            true,
+        )?;
+        let quickview_hwnd = quickview.0;
         let tb_created_str = wide("TaskbarCreated");
         let taskbar_created_msg = RegisterWindowMessageW(PCWSTR(tb_created_str.as_ptr()));
 
@@ -185,19 +121,25 @@ pub(crate) fn run() {
 
         redraw_pill();
         if SetTimer(pill_hwnd, TIMER_SYNC_ID, 1000, None) == 0 {
-            let _ = DestroyWindow(pill_hwnd);
-            return;
+            APP.with(|c| c.take());
+            return Err(windows::core::Error::from_win32());
         }
 
         spawn_poller(endpoint.clone(), quotas, history, refresh.clone());
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+        let result = loop {
+            match GetMessageW(&mut msg, None, 0, 0).0 {
+                -1 => break Err(windows::core::Error::from_win32()),
+                0 => break Ok(()),
+                _ => {}
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
-        }
+        };
         endpoint.close();
         refresh.stop();
         APP.with(|c| c.take());
+        result
     }
 }

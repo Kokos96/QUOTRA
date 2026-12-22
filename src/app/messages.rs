@@ -6,12 +6,19 @@ pub(super) fn cursor_xy(lparam: LPARAM) -> (f32, f32) {
     (x, y)
 }
 
+// SAFETY: Win32 supplies the callback parameters. Only scalar events are deferred.
 pub(super) unsafe extern "system" fn pill_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+        forget_window(hwnd);
+    }
+    if defer_if_busy(hwnd, msg, wparam, lparam) {
+        return LRESULT(0);
+    }
     let tb_created = APP.with(|c| {
         c.try_borrow()
             .ok()
@@ -24,13 +31,6 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
     }
 
     match msg {
-        WM_HOTKEY | WM_APP_DATA_UPDATED | WM_APP_UPDATE_CHECKED
-            if APP.with(|c| c.try_borrow_mut().is_err()) =>
-        {
-            // Reentrant dispatch cannot mutate state until the outer callback returns.
-            let _ = PostMessageW(hwnd, msg, wparam, lparam);
-            LRESULT(0)
-        }
         WM_HOTKEY => {
             if wparam.0 as i32 == HOTKEY_ID {
                 toggle_flyout();
@@ -211,10 +211,9 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
                 }
             });
             crate::notifications::remove_windows_toast(hwnd);
-            let _ = KillTimer(hwnd, TIMER_SYNC_ID);
-            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
-            let _ = KillTimer(hwnd, TIMER_HOVER_ID);
-            let _ = KillTimer(hwnd, TIMER_RESUME_ID);
+            for timer in TIMERS {
+                let _ = KillTimer(hwnd, timer);
+            }
             let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
             PostQuitMessage(0);
             LRESULT(0)
@@ -223,22 +222,44 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
     }
 }
 
+// SAFETY: Win32 supplies the callback parameters. Only scalar events are deferred.
 pub(super) unsafe extern "system" fn quickview_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+        forget_window(hwnd);
+    }
+    if defer_if_busy(hwnd, msg, wparam, lparam) {
+        return LRESULT(0);
+    }
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_CLOSE {
+        hide_quickview();
+        return LRESULT(0);
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+// SAFETY: Win32 supplies the callback parameters. Only scalar events are deferred.
 pub(super) unsafe extern "system" fn flyout_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+        forget_window(hwnd);
+    }
+    if defer_if_busy(hwnd, msg, wparam, lparam) {
+        return LRESULT(0);
+    }
     match msg {
+        windows::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
+            hide_flyout(true);
+            LRESULT(0)
+        }
         WM_ACTIVATE => {
             let state = (wparam.0 & 0xFFFF) as u32;
             if state == WA_INACTIVE {
@@ -388,5 +409,58 @@ pub(super) unsafe extern "system" fn flyout_wnd_proc(
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+const TIMERS: [usize; 4] = [
+    TIMER_SYNC_ID,
+    TIMER_ANIM_ID,
+    TIMER_HOVER_ID,
+    TIMER_RESUME_ID,
+];
+
+fn needs_deferral(msg: u32) -> bool {
+    matches!(
+        msg,
+        WM_HOTKEY
+            | WM_APP_DATA_UPDATED
+            | WM_APP_UPDATE_CHECKED
+            | WM_KEYDOWN
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_RBUTTONUP
+            | WM_MOUSELEAVE
+            | WM_ACTIVATE
+            | windows::Win32::UI::WindowsAndMessaging::WM_CLOSE
+    ) && APP.with(|c| c.try_borrow_mut().is_err())
+}
+fn defer_if_busy(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
+    if !needs_deferral(msg) {
+        return false;
+    }
+    // SAFETY: messages above carry no borrowed memory. WM_ACTIVATE's peer HWND is ignored.
+    if unsafe { PostMessageW(hwnd, msg, w, l) }.is_err() {
+        eprintln!("Deferred window event could not be queued");
+    }
+    true
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nested_actions_are_deferred_but_destroy_is_synchronous() {
+        APP.with_borrow_mut(|_| {
+            assert!(needs_deferral(WM_HOTKEY));
+            assert!(needs_deferral(WM_APP_DATA_UPDATED));
+            assert!(needs_deferral(WM_LBUTTONUP));
+            assert!(!needs_deferral(WM_DESTROY));
+        });
+        assert!(!needs_deferral(WM_HOTKEY));
+    }
+    #[test]
+    fn teardown_includes_each_timer_once() {
+        let mut ids = TIMERS;
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3, 4]);
     }
 }
