@@ -236,6 +236,23 @@ struct CmdOutput {
     stderr: String,
 }
 
+// A read-only quota probe must not start agy's independent updater.
+// Restrict this to the child environment, including on manual refresh.
+const NO_AGY_UPDATE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
+
+#[cfg(any(windows, test))]
+fn quota_environment(mut vars: Vec<(String, String)>) -> Vec<(String, String)> {
+    let overrides = [("CI", "true"), ("NO_COLOR", "1"), (NO_AGY_UPDATE, "true")];
+    vars.retain(|(name, _)| {
+        !overrides
+            .iter()
+            .any(|(key, _)| name.eq_ignore_ascii_case(key))
+    });
+    vars.extend(overrides.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    vars.sort_by_key(|(key, _)| key.to_lowercase());
+    vars
+}
+
 /// Attach the CLI to ConPTY. A child that explicitly creates its own window may still show it.
 #[cfg(windows)]
 fn run_agy_hidden(
@@ -286,12 +303,7 @@ fn run_cancellable(
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    let mut env_pairs: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| !k.eq_ignore_ascii_case("CI") && !k.eq_ignore_ascii_case("NO_COLOR"))
-        .collect();
-    env_pairs.push(("CI".to_string(), "true".to_string()));
-    env_pairs.push(("NO_COLOR".to_string(), "1".to_string()));
-    env_pairs.sort_by_key(|a| a.0.to_lowercase());
+    let env_pairs = quota_environment(std::env::vars().collect());
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in env_pairs {
         env_block.extend(format!("{}={}", k, v).encode_utf16());
@@ -503,6 +515,7 @@ fn run_agy_hidden(
         .args(["-p", "/usage", "--print-timeout", "15s"])
         .current_dir(cwd)
         .env("CI", "true")
+        .env(NO_AGY_UPDATE, "true")
         .output()?;
     Ok(CmdOutput {
         success: out.status.success(),
@@ -599,6 +612,39 @@ impl QuotaProvider for AntigravityProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_environment_overrides_inherited_updater_flags_once() {
+        let vars = quota_environment(vec![
+            ("Path".into(), "preserved".into()),
+            (NO_AGY_UPDATE.to_lowercase(), "false".into()),
+            (NO_AGY_UPDATE.into(), "0".into()),
+            ("ci".into(), "false".into()),
+            ("No_Color".into(), "0".into()),
+        ]);
+        assert_eq!(
+            vars,
+            [
+                (NO_AGY_UPDATE, "true"),
+                ("CI", "true"),
+                ("NO_COLOR", "1"),
+                ("Path", "preserved")
+            ]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_child_receives_updater_opt_out() {
+        let out = run_conpty_command(
+            "cmd.exe /d /c set AGY_CLI_DISABLE_AUTO_UPDATE",
+            std::path::Path::new("."),
+            5000,
+        )
+        .unwrap();
+        assert!(out.success && out.stdout.contains("AGY_CLI_DISABLE_AUTO_UPDATE=true"));
+    }
 
     #[test]
     fn missing_percentage_is_not_a_reset_number() {
