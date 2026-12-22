@@ -2,109 +2,96 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="logo/white/QUOTRA_White.png" />
     <source media="(prefers-color-scheme: light)" srcset="logo/black/QUOTRA.png" />
-    <img src="logo/white/QUOTRA_White.png" alt="QUOTRA Logo" width="84" />
+    <img src="logo/black/QUOTRA.png" alt="QUOTRA Logo" width="84" />
   </picture>
   <h1>QUOTRA</h1>
-  <p><strong>Native Windows 10 / 11 AI Usage &amp; Quota Control Center</strong></p>
-  <p>Track OpenAI Codex and Google Antigravity limits directly in your Windows taskbar — even when all IDEs and terminals are closed.</p>
+  <p>See Codex and Antigravity limits beside the Windows system tray.</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.0.0-2ea043?style=flat-square" alt="v1.0.0" />
-    <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Win32%20%2B%20tiny--skia-1f2328?style=flat-square" alt="Rust + Win32" />
-    <img src="https://img.shields.io/badge/binary-2.7%20MB-1f2328?style=flat-square" alt="2.7 MB" />
-    <img src="https://img.shields.io/badge/idle%20CPU-0%25-1f2328?style=flat-square" alt="0% Idle CPU" />
-    <img src="https://img.shields.io/badge/license-MIT-1f2328?style=flat-square" alt="MIT" />
+    <img src="https://img.shields.io/badge/Windows-x64-0969da" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/Rust-Win32-24292f" alt="Rust and Win32" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-238636" alt="MIT license" /></a>
   </p>
 </div>
 
----
+## Download v1.0.1
 
-## Why QUOTRA
+[**Windows x64 EXE**](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/quotra.exe) · [ZIP](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/QUOTRA-v1.0.1-windows-x64.zip) · [SHA-256 checksums](https://github.com/Kokos96/QUOTRA/releases/download/v1.0.1/SHA256SUMS.txt) · [Release notes](https://github.com/Kokos96/QUOTRA/releases/tag/v1.0.1)
 
-Most AI quota monitors run Electron or browser extensions that eat 200-400 MB of RAM and only work while your editor is open. **QUOTRA** is a single self-contained native Rust executable (`2.7 MB`, zero runtime dependencies, `0%` idle CPU) anchored right inside the Windows 11 / 10 taskbar next to the system tray.
+Both downloads contain the same 2.71 MiB executable. [Verify your download](#installation) before running it.
 
----
+## A closer look
 
-## Gallery (23 Built-in Styles)
+| Overview | Quick View | Style Gallery |
+|:---:|:---:|:---:|
+| ![Fluent overview](docs/screenshots/overview_dark.png) | ![Hover summary](docs/screenshots/quickview_dark.png) | ![Terminal preview](docs/screenshots/style_picker_terminal_preview.png) |
 
-Switch between **23 distinct native layouts** with live Taskbar + Flyout preview in `Settings -> Style Gallery`, each supporting **System / Dark / Light** themes, custom accents, corner radius, and panel opacity.
+Screenshots show the Ukrainian interface. English is also available.
 
-| 02 Fluent (Default) | 10 Terminal | 08 Orbit |
-| :---: | :---: | :---: |
-| ![Fluent](docs/screenshots/overview_dark.png) | ![Terminal](docs/screenshots/overview_terminal_dark.png) | ![Orbit](docs/screenshots/overview_orbit_dark.png) |
+## Reading the widget
 
-| 14 Signal | 12 Paper (Georgia Serif) | 18 Modular |
-| :---: | :---: | :---: |
-| ![Signal](docs/screenshots/overview_signal_dark.png) | ![Paper](docs/screenshots/overview_paper_dark.png) | ![Modular](docs/screenshots/overview_modular_dark.png) |
+Hover for Quick View or click the widget to open the full panel. The taskbar shows five-hour limits. Open the panel for weekly limits, reset times and local usage charts. A dash means the value is unavailable. A tilde marks a cached estimate in percentage views.
 
-| Live Style Gallery (23) | 4-Tab Settings | Quick View (Hover) |
-| :---: | :---: | :---: |
-| ![Style Picker](docs/screenshots/style_picker_terminal_preview.png) | ![Settings](docs/screenshots/settings_dark.png) | ![Quick View](docs/screenshots/quickview_dark.png) |
+| Provider | How QUOTRA gets the data | What you need |
+|---|---|---|
+| OpenAI Codex | Reads the local Codex session and requests usage over HTTPS from ChatGPT | Sign in to Codex locally |
+| Google Antigravity | Runs the installed `agy` CLI with the `/usage` prompt and parses its output | Configure and sign in to the CLI |
 
----
+Availability depends on your session, network, provider response and CLI format. [Provider details](docs/PROVIDER_CAPABILITIES.md)
 
-## Key Features (v1.0.0)
+## Design presets
 
-- **Native Windows 11 / 10 Taskbar Widget**:
-  - Anchors cleanly to the left of the system tray (`TrayNotifyWnd`) with configurable pixel offset.
-  - Three taskbar modes: `Detailed` (5-hour quota per provider), `Compact` (most critical limit), and `Minimal` (logo + status dot).
-  - Auto-hides in fullscreen games and videos, and recovers automatically if Windows Explorer restarts (`TaskbarCreated`).
-- **23 Distinct Visual Layouts + Style-Matched Taskbar Widgets**:
-  - `Pure`, `Fluent`, `Liquid`, `Graphite`, `Island`, `Dot`, `Instrument`, `Orbit`, `Swiss`, `Terminal`, `HUD`, `Paper`, `Bento`, `Signal`, `Monolith`, `Capsule`, `Ambient`, `Modular`, `Horizon`, `Signature`, `QUOTRA ONE`, `QUOTRA PRO`, `QUOTRA X`.
-  - Curated Windows 11 `SegoeIcons.ttf` glyphs, `Segoe UI Bold`, `Consolas Bold`, and `Georgia Serif` typography.
-- **Quick View & Global Hotkey**:
-  - Hover over the taskbar widget for a non-intrusive Quick View summary.
-  - Press `Ctrl + Shift + Q` anywhere to toggle QUOTRA.
-  - Full keyboard navigation inside the panel: `Esc` (back/close), `F5` / `R` (refresh), `Left` / `Right` (switch tabs and gallery pages).
-- **Analytics, ETA Forecast & Native Toast Alerts**:
-  - Local 30-day usage history with `24h` / `7d` sparkline charts and real burn-rate ETA exhaustion estimate (`~%/h`).
-  - Native Windows Toast notifications at `20%`, `10%`, `5%`, `0%`, and quota restoration (with deduplication and Quiet / DND mode).
-  - One-click CSV history export and JSON config backup.
-- **Zero Console Flashes**:
-  - Runs Antigravity CLI inside a headless Windows ConPTY (`CreatePseudoConsole`), ensuring zero terminal flashes at startup or during background refreshes.
-- **Privacy & Portability**:
-  - 100% local processing, zero telemetry, no third-party servers.
-  - Portable mode: place an empty file named `quotra.portable` next to `quotra.exe` to store all config and history locally.
-  - Built-in Ukrainian (`UA`) and English (`EN`) localization.
+Choose from 23 layouts in **Settings → Style Gallery**. Preview the taskbar and panel together, follow the system theme or choose light or dark mode.
 
----
-
-## Provider Support
-
-| Provider | 5-Hour Limit | Weekly Limit | Reset Timer | Source |
-| :--- | :---: | :---: | :---: | :--- |
-| **OpenAI Codex** | Supported | Supported | Supported | Local Codex session (`chatgpt.com/backend-api/wham/usage`) |
-| **Google Antigravity** | Supported | Supported | Supported | Local Antigravity CLI (`agy -p "/usage"` via headless ConPTY) |
-| **Claude Code / Cursor / Copilot** | Planned | Planned | Planned | Modular adapter architecture ready |
-
----
+| Orbit | Paper | Signal |
+|:---:|:---:|:---:|
+| ![Orbit](docs/screenshots/overview_orbit_dark.png) | ![Paper](docs/screenshots/overview_paper_dark.png) | ![Signal](docs/screenshots/overview_signal_dark.png) |
 
 ## Installation
 
-1. Download `quotra.exe` from [GitHub Releases](https://github.com/Kokos96/QUOTRA/releases/latest).
-2. Run `quotra.exe` — no installer, no Rust, no .NET, no WebView2 required.
-3. Optional: enable **Start with Windows** in `Settings -> System`.
+1. Use Windows x64. Runtime tests covered Windows 11. Windows 10 needs ConPTY support and remains unverified.
+2. Exit any previous instance and back up your data. Download the EXE or ZIP and the checksum file.
+3. In PowerShell, run `Get-FileHash .\quotra.exe -Algorithm SHA256` or `Get-FileHash .\QUOTRA-v1.0.1-windows-x64.zip -Algorithm SHA256`. Compare the entire result with the matching line in `SHA256SUMS.txt`. Stop if it differs.
+4. Extract the ZIP if needed. Start `quotra.exe` from a writable folder.
 
-Verify integrity using `SHA256SUMS.txt`:
+### Portable mode
 
-```powershell
-Get-FileHash .\quotra.exe -Algorithm SHA256
-```
+Before starting QUOTRA, create an empty file named `quotra.portable` next to the EXE. Settings, cache and history then live in `quotra_data` beside it. The default location is `%LOCALAPPDATA%\QUOTRA`. Provider sign-ins, Windows autostart and the global shortcut are shared across portable folders.
 
----
+## Keyboard shortcuts
 
-## Building from Source
+| Keys | Action |
+|---|---|
+| Ctrl + Shift + Q | Toggle the panel when the global shortcut is enabled and available |
+| F5 or R | Refresh readings |
+| Left or Right | Switch tabs or gallery pages |
+| Esc | Go back or close the panel |
 
-Requires Rust toolchain with `x86_64-pc-windows-gnu` (or MSVC on Windows):
+## Privacy and limitations
 
-```bash
-cargo test
-cargo build --release --target x86_64-pc-windows-gnu
-```
+QUOTRA stores usage history locally and checks GitHub Releases for updates. Treat backups and CSV exports as private. Never share session files or raw provider responses.
 
-Output binary: `target/x86_64-pc-windows-gnu/release/quotra.exe`.
+- Codex uses a local account digest to separate readings. Older unmatched history stays out of charts and exports. Without an account ID, fresh readings can appear but history and cached fallback are disabled.
+- Antigravity history is shared across accounts. Use separate portable folders for separate histories.
+- [Known issues](docs/KNOWN_ISSUES.md) cover shortcut conflicts, CLI behavior and recovery limits.
 
----
+## Build from source
 
-## License
+In Ubuntu or WSL with Rust and MinGW-w64 (including windres), run the following from the repository root.
 
-MIT License. See [LICENSE](LICENSE) for details.
+~~~sh
+rustup target add x86_64-pc-windows-gnu
+cargo test --locked --all-targets
+cargo build --release --locked --target x86_64-pc-windows-gnu
+~~~
+
+Find the executable in `target/x86_64-pc-windows-gnu/release/`. See the [testing guide](docs/TESTING.md) for native Windows checks.
+
+## Architecture and roadmap
+
+The Win32 message loop owns the windows. tiny-skia draws the interface without a web runtime. A separate Tokio thread polls providers in sequence and passes snapshots to the UI. The next planned update focuses on separating UI and application logic.
+
+[Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## License and acknowledgements
+
+[MIT © 2026 Kokos96](LICENSE). Thanks to the Rust, tiny-skia, Tokio and windows-rs contributors. Provider names and logos belong to their respective owners. QUOTRA is independent of the providers. See [third-party notices](THIRD_PARTY_NOTICES.md).

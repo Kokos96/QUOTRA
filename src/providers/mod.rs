@@ -73,6 +73,8 @@ fn default_win_id() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuotaInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_scope: Option<String>,
     pub id: String,
     pub short_name: String,
     pub provider_name: String,
@@ -87,8 +89,33 @@ pub struct QuotaInfo {
 }
 
 impl QuotaInfo {
+    pub fn matches_scope(&self, scope: Option<&str>) -> bool {
+        self.id != "codex" || (scope.is_some() && self.account_scope.as_deref() == scope)
+    }
+
     pub fn primary_remaining(&self) -> Option<f32> {
-        self.windows.first().map(|w| w.remaining_percent)
+        self.primary_5h_window().map(|w| w.remaining_percent)
+    }
+
+    /// Returns the 5-hour primary window only. Never silently substitutes a weekly window
+    /// when the 5-hour window is missing.
+    pub fn primary_5h_window(&self) -> Option<&QuotaWindow> {
+        self.windows.iter().find(|w| {
+            matches!(
+                w.id.as_str(),
+                "primary" | "5h" | "gemini_5h" | "third_party_5h"
+            )
+        })
+    }
+
+    /// Returns the weekly window only. Never silently substitutes a 5-hour window.
+    pub fn weekly_window(&self) -> Option<&QuotaWindow> {
+        self.windows.iter().find(|w| {
+            matches!(
+                w.id.as_str(),
+                "secondary" | "wk" | "weekly" | "gemini_weekly" | "third_party_weekly"
+            )
+        })
     }
 
     /// Returns the window with the lowest remaining percentage for this provider.

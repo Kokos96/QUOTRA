@@ -216,7 +216,7 @@ pub fn render_taskbar_pixmap(
             let col = palette.level_color(level);
             let min_pct = quotas
                 .iter()
-                .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
+                .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
                 .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
             let frac = min_pct.unwrap_or(0.0) / 100.0;
 
@@ -294,7 +294,7 @@ pub fn render_taskbar_pixmap(
                         }
                     }
 
-                    let p_opt = q.windows.first().map(|w| w.remaining_percent);
+                    let p_opt = q.primary_5h_window().map(|w| w.remaining_percent);
                     let frac = p_opt.unwrap_or(0.0) / 100.0;
                     let level = QuotaLevel::from_remaining(p_opt);
                     let col = palette.level_color(level);
@@ -393,7 +393,8 @@ pub fn render_taskbar_pixmap(
 }
 
 fn format_provider_pct(q: &QuotaInfo) -> String {
-    match q.windows.first() {
+    match q.primary_5h_window() {
+        Some(w) if !q.status.has_fresh_data() => format!("~{:.0}%", w.remaining_percent),
         Some(w) => format!("{:.0}%", w.remaining_percent),
         None => "—".to_string(),
     }
@@ -402,7 +403,7 @@ fn format_provider_pct(q: &QuotaInfo) -> String {
 fn overall_level(quotas: &[QuotaInfo]) -> QuotaLevel {
     let min_pct = quotas
         .iter()
-        .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
+        .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
         .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
     QuotaLevel::from_remaining(min_pct)
 }
@@ -410,9 +411,16 @@ fn overall_level(quotas: &[QuotaInfo]) -> QuotaLevel {
 fn build_compact_text(quotas: &[QuotaInfo]) -> String {
     let min_pct = quotas
         .iter()
-        .filter_map(|q| q.windows.first().map(|w| w.remaining_percent))
+        .filter_map(|q| q.primary_5h_window().map(|w| w.remaining_percent))
         .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.min(v))));
     match min_pct {
+        Some(v)
+            if quotas
+                .iter()
+                .any(|q| !q.status.has_fresh_data() && q.primary_remaining() == Some(v)) =>
+        {
+            format!("~{v:.0}%")
+        }
         Some(v) => format!("{:.0}%", v),
         None => "—".to_string(),
     }

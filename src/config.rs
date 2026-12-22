@@ -188,6 +188,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn is_portable() -> bool {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                return parent.join("quotra.portable").exists();
+            }
+        }
+        false
+    }
+
     pub fn data_dir() -> Option<PathBuf> {
         // Portable mode: if `quotra.portable` exists next to quotra.exe, store config/cache/history locally!
         if let Ok(exe) = std::env::current_exe() {
@@ -252,12 +261,10 @@ impl AppConfig {
         };
         let path = dir.join("config.json");
         let existed = path.exists();
-        let mut cfg = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
-            .unwrap_or_default();
+        let outcome = crate::storage::load_json_with_recovery::<AppConfig>(&path);
+        let mut cfg = outcome.value;
         if existed {
-            // Existing users upgrading to v1.0.0 shouldn't be forced through first-run onboarding
+            // Existing users upgrading shouldn't be forced through first-run onboarding
             cfg.onboarding_done = true;
         }
         cfg.autostart = is_autostart_enabled();
@@ -267,9 +274,7 @@ impl AppConfig {
     pub fn save(&self) {
         if let Some(dir) = Self::data_dir() {
             let path = dir.join("config.json");
-            if let Ok(json) = serde_json::to_string_pretty(self) {
-                let _ = std::fs::write(path, json);
-            }
+            let _ = crate::storage::atomic_write_json(&path, self, true);
         }
     }
 
@@ -278,18 +283,22 @@ impl AppConfig {
             return Vec::new();
         };
         let path = dir.join("cache.json");
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<QuotaInfo>>(&s).ok())
-            .unwrap_or_default()
+        let mut cached = crate::storage::load_json_with_recovery::<Vec<QuotaInfo>>(&path).value;
+        // Cached data loaded on startup must be marked Stale until freshly confirmed
+        for q in &mut cached {
+            q.windows
+                .retain(|w| (0.0..=100.0).contains(&w.remaining_percent));
+            if q.status.has_fresh_data() {
+                q.status = crate::providers::AvailabilityStatus::Stale;
+            }
+        }
+        cached
     }
 
-    pub fn save_cache(quotas: &[QuotaInfo]) {
+    pub fn save_cache(quotas: &Vec<QuotaInfo>) {
         if let Some(dir) = Self::data_dir() {
             let path = dir.join("cache.json");
-            if let Ok(json) = serde_json::to_string(quotas) {
-                let _ = std::fs::write(path, json);
-            }
+            let _ = crate::storage::atomic_write_json(&path, quotas, false);
         }
     }
 
@@ -366,8 +375,7 @@ pub fn set_autostart(enable: bool) -> bool {
                 false
             }
         } else {
-            let _ = RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr()));
-            true
+            RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr())).is_ok()
         };
 
         let _ = RegCloseKey(hkey);
