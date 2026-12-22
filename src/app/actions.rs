@@ -326,44 +326,7 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
             redraw_pill();
             redraw_flyout();
         }
-        FlyoutAction::CheckUpdates => {
-            let info = APP.with(|cell| {
-                let Ok(b) = cell.try_borrow() else {
-                    return None;
-                };
-                let app = b.as_ref()?;
-                let cur = app
-                    .update_state
-                    .read()
-                    .map(|u| u.clone())
-                    .unwrap_or(UpdateState::Idle);
-                Some((app.endpoint.clone(), app.update_state.clone(), cur))
-            });
-            if let Some((endpoint, upd_arc, cur)) = info {
-                if matches!(cur, UpdateState::Available(_)) {
-                    open_releases_page();
-                } else if cur != UpdateState::Checking {
-                    if let Ok(mut g) = upd_arc.write() {
-                        *g = UpdateState::Checking;
-                    }
-                    redraw_flyout();
-                    std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build();
-                        let state = if let Ok(r) = rt {
-                            r.block_on(check_latest_release())
-                        } else {
-                            UpdateState::Failed
-                        };
-                        if let Ok(mut g) = upd_arc.write() {
-                            *g = state;
-                        }
-                        endpoint.post(WM_APP_UPDATE_CHECKED);
-                    });
-                }
-            }
-        }
+        FlyoutAction::CheckUpdates => check_updates(),
         FlyoutAction::ExportBackup => {
             let saved = snapshot(|a| a.config.clone())
                 .and_then(|c| c.export_backup())
@@ -404,5 +367,47 @@ pub(super) fn handle_flyout_action(action: FlyoutAction) {
                 }
             }
         }
+    }
+}
+
+fn check_updates() {
+    let Some((endpoint, state)) = snapshot(|app| (app.endpoint.clone(), app.update_state.clone()))
+    else {
+        return;
+    };
+    let available = {
+        let mut current = state.write().unwrap_or_else(|p| p.into_inner());
+        match *current {
+            UpdateState::Available(_) => true,
+            UpdateState::Checking => return,
+            _ => {
+                *current = UpdateState::Checking;
+                false
+            }
+        }
+    };
+    if available {
+        open_releases_page();
+        return;
+    }
+    redraw_flyout();
+    let result = state.clone();
+    if std::thread::Builder::new()
+        .name("update-check".into())
+        .spawn(move || {
+            let next = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt.block_on(check_latest_release()),
+                Err(_) => UpdateState::Failed,
+            };
+            *result.write().unwrap_or_else(|p| p.into_inner()) = next;
+            endpoint.post(WM_APP_UPDATE_CHECKED);
+        })
+        .is_err()
+    {
+        *state.write().unwrap_or_else(|p| p.into_inner()) = UpdateState::Failed;
+        redraw_flyout();
     }
 }
