@@ -1,0 +1,46 @@
+name: Bug report
+description: Report unexpected behavior in QUOTRA.
+body:
+- type: markdown
+  attributes:
+    value: Never post tokens, cookies, auth.json, raw provider responses or personal data. Redact screenshots and diagnostics.
+- type: input
+  attributes:
+    label: QUOTRA version
+  validations:
+    required: true
+- type: input
+  attributes:
+    label: Windows version and build
+  validations:
+    required: true
+- type: input
+  attributes:
+    label: Provider or unrelated component
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Steps to reproduce
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Expected behavior
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Actual behavior
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Sanitized screenshots (optional)
+  validations:
+    required: false
+- type: textarea
+  attributes:
+    label: Sanitized diagnostics (optional)
+  validations:
+    required: false

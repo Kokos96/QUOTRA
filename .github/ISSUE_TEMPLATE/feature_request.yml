@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement to QUOTRA.
+body:
+- type: markdown
+  attributes:
+    value: Never post tokens, cookies, auth.json, raw provider responses or personal data. Redact screenshots and diagnostics.
+- type: textarea
+  attributes:
+    label: Problem to solve
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Proposed behavior
+  validations:
+    required: true
+- type: textarea
+  attributes:
+    label: Alternatives (optional)
+  validations:
+    required: false
