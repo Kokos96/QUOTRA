@@ -11,6 +11,12 @@ All notable changes to QUOTRA are documented in this file.
 - Separate Win32 lifecycle, rendering and polling. Cancel pending refreshes and signal native CLI cleanup during shutdown.
 - Add Linux and Windows checks, dependency auditing and checksummed CI artifacts. See the [release notes](reports/v1.0.2/RELEASE_NOTES.md).
 
+### Windows fixes
+
+- Stop background Antigravity quota checks from invoking the CLI self-updater and flashing Windows Terminal. Interactive CLI updates remain available.
+- Recover the widget when Explorer covers it even though its window still reports itself visible. Keep focus with the current app.
+- Respond to shell, foreground and widget position events. Coalesce repeated notifications and retain the existing one-second fallback. Distinguish the desktop switcher from a fullscreen app.
+
 ## [1.0.1] — 2026-12-22
 
 ### Fixed
