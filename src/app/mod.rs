@@ -64,6 +64,7 @@ use io::{Job, Writer};
 mod state;
 use state::*;
 mod bootstrap;
+mod shell_events;
 pub(crate) use bootstrap::run;
 mod poller;
 use poller::*;

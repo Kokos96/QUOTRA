@@ -765,6 +765,8 @@ pub mod win {
             ![
                 "Progman",
                 "WorkerW",
+                "XamlExplorerHostIslandWindow",
+                "MultitaskingViewFrame",
                 "Shell_TrayWnd",
                 "Shell_SecondaryTrayWnd",
             ]

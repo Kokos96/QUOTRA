@@ -25,8 +25,13 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
             | windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED
     ) {
         // Query fresh shell geometry after the synchronous transition. Never queue the borrowed DPI RECT.
-        let _ = PostMessageW(hwnd, WM_TIMER, WPARAM(TIMER_SYNC_ID), LPARAM(0));
+        shell_events::request();
         return LRESULT(0);
+    }
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGED {
+        // The shell may reorder or hide the widget without a focus transition.
+        // Keep DefWindowProc handling for WM_SIZE/WM_MOVE below.
+        shell_events::request();
     }
     let tb_created = APP.with(|c| {
         c.try_borrow()
@@ -40,6 +45,10 @@ pub(super) unsafe extern "system" fn pill_wnd_proc(
     }
 
     match msg {
+        shell_events::SYNC => {
+            shell_events::dispatch(hwnd);
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             if wparam.0 as i32 == HOTKEY_ID {
                 toggle_flyout();
@@ -460,6 +469,7 @@ fn needs_deferral(msg: u32) -> bool {
     matches!(
         msg,
         WM_HOTKEY
+            | shell_events::SYNC
             | WM_APP_REFRESHING
             | WM_APP_DATA_UPDATED
             | WM_APP_UPDATE_CHECKED
@@ -492,6 +502,7 @@ mod tests {
     fn nested_actions_are_deferred_but_destroy_is_synchronous() {
         APP.with_borrow_mut(|_| {
             assert!(needs_deferral(WM_HOTKEY));
+            assert!(needs_deferral(shell_events::SYNC));
             assert!(needs_deferral(WM_APP_DATA_UPDATED));
             assert!(needs_deferral(WM_LBUTTONUP));
             assert!(!needs_deferral(WM_DESTROY));

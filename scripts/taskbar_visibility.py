@@ -54,24 +54,33 @@ def exercise(proc):
     tray = ui.FindWindowW("Shell_TrayWnd", None)
     if not tray or not ui.IsWindowVisible(tray) or not exposed(hwnd):
         raise RuntimeError("Baseline obscured or taskbar unavailable")
-    # Move only our disposable instance behind the shell, retaining bounds.
-    if not ui.SetWindowPos(hwnd, tray, 0, 0, 0, 0, 0x13):
-        raise c.WinError()
-    if exposed(hwnd):
-        raise RuntimeError("Could not establish taskbar occlusion")
-    start = time.monotonic()
-    while time.monotonic() - start < 2.5:
-        if proc.poll() is not None or owner(hwnd) != proc.pid:
-            raise RuntimeError("Test process or HWND lost")
-        if not ui.IsWindowVisible(tray):
-            raise RuntimeError("Taskbar disappeared")
-        if ui.GetForegroundWindow() == hwnd:
-            raise AssertionError("Widget activated")
-        if exposed(hwnd):
-            print(f"Recovered in {time.monotonic() - start:.3f}s")
-            return
-        time.sleep(0.025)
-    raise AssertionError("PROCESS ALIVE + TASKBAR VISIBLE + WIDGET MISSING")
+    # A successful synchronous move can already have been repaired by
+    # the time WindowFromPoint runs. Include the call itself in the bound.
+    timings = []
+    for i in range(10):
+        if owner(hwnd) != proc.pid or not exposed(hwnd):
+            raise RuntimeError("Test pill no longer exposed")
+        start = time.perf_counter()
+        if i % 2:
+            ui.ShowWindow(hwnd, 0)
+        elif not ui.SetWindowPos(hwnd, tray, 0, 0, 0, 0, 0x13):
+            raise c.WinError()
+        while True:
+            if proc.poll() is not None or owner(hwnd) != proc.pid:
+                raise RuntimeError("Test process or HWND lost")
+            if not ui.IsWindowVisible(tray):
+                raise RuntimeError("Taskbar disappeared")
+            if ui.GetForegroundWindow() == hwnd:
+                raise AssertionError("Widget activated")
+            elapsed = time.perf_counter() - start
+            if elapsed > 0.5:
+                raise AssertionError("PROCESS ALIVE + TASKBAR VISIBLE + WIDGET MISSING")
+            if exposed(hwnd):
+                timings.append(elapsed)
+                break
+            time.sleep(0.01)
+        time.sleep(0.15)
+    print(f"Recovered {len(timings)} times, max {max(timings)*1000:.1f} ms")
 
 
 def main(source):

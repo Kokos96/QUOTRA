@@ -129,6 +129,7 @@ fn start() -> windows::core::Result<()> {
             return Err(windows::core::Error::from_win32());
         }
 
+        let shell_hooks = shell_events::Hooks::install(pill_hwnd);
         let poll_thread = spawn_poller(endpoint.clone(), quotas, writer, refresh.clone());
         if poll_thread.is_err() {
             eprintln!("Poll worker unavailable");
@@ -144,6 +145,7 @@ fn start() -> windows::core::Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         };
+        drop(shell_hooks);
         endpoint.close();
         refresh.stop();
         APP.with(|c| c.take());
